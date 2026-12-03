@@ -52,8 +52,12 @@ const LOCAL_PATH = /['"`]((?:\.{1,2}|@)?\/[^'"`\s]+)['"`]/g
  * A lookup whose key is not written out (`translate.raw(name)`): which key it
  * reads is only known when the page runs, so the page keeps every key.
  * Every lookup the generators emit names its key (`buildTranslationLookup`).
+ *
+ * The formatter moves a long key onto a line of its own, so the gap before the
+ * quote is looked across whole: left to shrink, it would end on a space and
+ * read every such lookup as unnamed.
  */
-const UNNAMED_LOOKUP = /\btranslate\.raw\(\s*(?!['"])/
+const UNNAMED_LOOKUP = /\btranslate\.raw\((?!\s*['"])/
 
 /**
  * A script a file carries as a string has its own strings escaped (`\"key\"`),

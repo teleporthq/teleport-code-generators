@@ -200,6 +200,43 @@ ${KEYS_REQUEST('terms')}`
     expect(await keysOf(sources, 'index')).toEqual([...TRANSLATION_IDS].sort())
   })
 
+  it('are still only its own when the formatter moved a long key onto a line of its own', async () => {
+    const sources = {
+      ...SITE,
+      'components/footer.js': `const Footer = () => (
+  <footer>
+    {translate.raw(
+      'footer_legal_e1'
+    )}
+  </footer>
+)`,
+    }
+
+    expect(await keysOf(sources, 'index')).toEqual([
+      'cookie_notice_d1',
+      'footer_legal_e1',
+      'hero_cta_a2',
+      'hero_title_a1',
+      'nav_about_b2',
+      'nav_home_b1',
+    ])
+  })
+
+  it('are every key of the site when a lookup on a line of its own does not name its key', async () => {
+    const sources = {
+      ...SITE,
+      'components/footer.js': `const Footer = (props) => (
+  <footer>
+    {translate.raw(
+      props.labelKey
+    )}
+  </footer>
+)`,
+    }
+
+    expect(await keysOf(sources, 'index')).toEqual([...TRANSLATION_IDS].sort())
+  })
+
   it('never count the language files themselves as something a page reads', async () => {
     const sources = {
       'pages/index.js': `const all = require('../locales/en.json')
