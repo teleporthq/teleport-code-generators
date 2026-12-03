@@ -3,6 +3,7 @@ import { parse, parseExpression } from '@babel/parser'
 import { CodeGenerator } from '@babel/generator'
 import { JSIdentifiers, PageArrival, StringUtils } from '@teleporthq/teleport-shared'
 import { ForumDetailsPage } from './settings'
+import { findMessagesLoader } from '../internationalization/locale-fetcher-component'
 
 /** The prop the page's extra data travels under (SEO, the community, the reply cursor). */
 export const FORUM_PAGE_PROP = '__tqForum'
@@ -180,22 +181,20 @@ const dropUnusedImports = (program: types.Program, alsoUsedBy: types.Node[]): vo
 
 /**
  * The locale's messages of a project with internationalization: the locale
- * fetcher put them in the page's `getStaticProps`, which this rewrite takes
+ * fetcher loads them in the page's `getStaticProps`, which this rewrite takes
  * away. Without them `next-intl` has nothing to translate with, and every
- * word of the page — its navigation and footer too — shows its key.
+ * word of the page — its navigation and footer too — shows its key. The
+ * statement that loads them moves to the new function as the fetcher wrote it.
  */
-const LOCALE_MESSAGES_PATH = '/locales/'
-
-/** Whether one of the data functions this rewrite takes away loaded the locale's messages. */
-const loadsLocaleMessages = (statements: types.Statement[]): boolean => {
-  let found = false
-  walk(statements, (node) => {
-    if (node.type === 'StringLiteral' && node.value === LOCALE_MESSAGES_PATH) {
-      found = true
-    }
-  })
-  return found
-}
+const messagesLoaderOf = (dataFunctions: types.Statement[]): types.Statement | undefined =>
+  dataFunctions
+    .map((statement) =>
+      findMessagesLoader(
+        ((statement as types.ExportNamedDeclaration).declaration as types.FunctionDeclaration).body
+          .body
+      )
+    )
+    .find(Boolean)
 
 const dataFunctionSource = (rewrite: ForumPageRewrite, localized: boolean): string => {
   const source = FORUM_PAGE_SOURCES[rewrite.kind]
@@ -228,12 +227,7 @@ export async function getServerSideProps(context) {
     res.setHeader('Cache-Control', 'no-store')
     return { notFound: true }
   }
-  res.setHeader('Cache-Control', ${cache})${
-    localized
-      ? `
-  const messages = (await import('${LOCALE_MESSAGES_PATH}' + context.locale + '.json')).default`
-      : ''
-  }
+  res.setHeader('Cache-Control', ${cache})
   return {
     props: {
       ...params,${localized ? '\n      messages,' : ''}
@@ -537,11 +531,16 @@ export const rewriteForumPage = (
   })
   dropUnusedImports(program, guard)
 
-  const dataFunction = parse(dataFunctionSource(rewrite, loadsLocaleMessages(removed)), {
+  const messagesLoader = messagesLoaderOf(removed)
+  const dataFunction = parse(dataFunctionSource(rewrite, !!messagesLoader), {
     sourceType: 'module',
   }).program.body
   const declaration = (dataFunction[0] as types.ExportNamedDeclaration)
     .declaration as types.FunctionDeclaration
+  if (messagesLoader) {
+    // Read only for a page that renders: after every refusal, right before the props.
+    declaration.body.body.splice(declaration.body.body.length - 1, 0, messagesLoader)
+  }
   declaration.body.body.splice(1, 0, ...guard)
   program.body.push(...dataFunction)
   program.body.unshift(

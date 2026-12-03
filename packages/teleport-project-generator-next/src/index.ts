@@ -31,6 +31,7 @@ import { createAIChatOptionChipsStylesPlugin } from './ai-chat/option-chips-styl
 import { createAIChatSessionPersistencePlugin } from './ai-chat/session-persistence-plugin'
 import { createNextUrlSearchParamsPlugin } from './url-search-params-plugin'
 import { createNextLocaleFetcherPlugin } from './internationalization/locale-fetcher-component'
+import { NextPageTranslationKeysProjectPlugin } from './internationalization/page-translation-keys'
 import { createNextFormSubmissionPlugin } from './forms/form-submission-handler'
 import { NextDataSourceDependenciesPlugin } from './data-source-dependencies'
 import { NextCacheRuntimePlugin } from './cache/project-plugin'
@@ -157,6 +158,9 @@ export const createNextProjectPlugins = (): ProjectPlugin[] => [
   ...createNextWidgetProjectPlugins(),
   // Last: wraps the middleware the workflows plugin may have emitted.
   new NextPasswordWallProjectPlugin(),
+  // After every plugin that writes or rewrites code a page runs: it reads the
+  // finished files for the translations each page uses.
+  new NextPageTranslationKeysProjectPlugin(),
 ]
 
 const createNextProjectGenerator = () => {
@@ -188,7 +192,7 @@ const createNextProjectGenerator = () => {
   const aiChatMarkdownStylesPlugin = createAIChatMarkdownStylesPlugin()
   const aiChatOptionChipsStylesPlugin = createAIChatOptionChipsStylesPlugin()
   const nextUrlSearchParamsPlugin = createNextUrlSearchParamsPlugin()
-  const nextLocaleFetcherPlugin = createNextLocaleFetcherPlugin()
+  const nextLocaleFetcherPlugin = createNextLocaleFetcherPlugin({ pageTranslationKeys: true })
   const nextFormSubmissionPlugin = createNextFormSubmissionPlugin()
   const nextComponentWorkflowPlugin = createNextWorkflowPlugin({ isPage: false })
   const nextPageWorkflowPlugin = createNextWorkflowPlugin({ isPage: true })
@@ -373,6 +377,7 @@ export {
   NextWorkflowProjectPlugin,
 } from '@teleporthq/teleport-plugin-next-workflows'
 export { createNextLocaleFetcherPlugin } from './internationalization/locale-fetcher-component'
+export { NextPageTranslationKeysProjectPlugin } from './internationalization/page-translation-keys'
 export { createNextInternationalizationPlugin } from './internationalization/locale-mapper-component'
 export { createNextFormSubmissionPlugin } from './forms/form-submission-handler'
 export {
