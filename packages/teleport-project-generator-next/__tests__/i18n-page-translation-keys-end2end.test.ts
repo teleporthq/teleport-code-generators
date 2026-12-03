@@ -23,9 +23,14 @@ const TRANSLATION_IDS = [
   'never_used_z9',
 ]
 
+/** Long enough for the formatter to move it onto a line of its own inside its lookup. */
+const LONG_ID = 'a_sentence_whose_key_is_long_enough_for_the_formatter_to_wrap_its_lookup_f6'
+
 const buildUidl = (): ProjectUIDL => {
   const uidl = JSON.parse(JSON.stringify(uidlSample))
-  const [home, about] = uidl.root.node.content.children
+  const [home, about, hereWeAre] = uidl.root.node.content.children
+
+  hereWeAre.content.node.content.children.push(translated(LONG_ID))
 
   home.content.node.content.children.push(translated('home_title_a1'), {
     type: 'element',
@@ -42,7 +47,7 @@ const buildUidl = (): ProjectUIDL => {
   uidl.components.ModalWindow.node.content.children.push(translated('modal_window_label_d4'))
 
   const copies = (language: string) =>
-    TRANSLATION_IDS.reduce(
+    [...TRANSLATION_IDS, LONG_ID].reduce(
       (all, id) => ({ ...all, [id]: { type: 'static', content: `${id} in ${language}` } }),
       {}
     )
@@ -91,7 +96,13 @@ describe('Next generator on a site with internationalization', () => {
       'modal_window_label_d4',
     ])
     expect(keysListed(output, 'about')).toEqual(['about_seo_title_c3', 'about_title_b2'])
-    expect(keysListed(output, 'here-we-are')).toEqual([])
+  })
+
+  it('lists only what the page renders when the formatter wrapped a lookup', () => {
+    expect(pageSource(output, 'here-we-are')).toMatch(
+      new RegExp(`translate\\.raw\\(\\s*\\n\\s*'${LONG_ID}'`)
+    )
+    expect(keysListed(output, 'here-we-are')).toEqual([LONG_ID])
   })
 
   it('leaves no lookup of a page or its components off the list', () => {
