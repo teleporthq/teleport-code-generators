@@ -246,11 +246,11 @@ describe('data API — no caller but the server reads a system catalog', () => {
     for (const tableName of ['information_schema.tables', 'pg_stats', 'pg_catalog.pg_user']) {
       expect((await run('select', { tableName })).status).toBe(403)
     }
-    // Its ordinary reads and statements are untouched.
-    expect((await run('select', { tableName: 'team_members' })).status).toBe(200)
-    expect(
-      (await run('raw-query', { query: 'SELECT id FROM team_members', params: [] })).status
-    ).toBe(200)
+    // Like any browser, it sends no statement and reads only what pages expose.
+    const statement = await run('raw-query', { query: 'SELECT id FROM team_members', params: [] })
+    expect(statement.status).toBe(403)
+    expect(statement.queries).toEqual([])
+    expect((await run('select', { tableName: 'team_members' })).status).toBe(403)
   })
 })
 
@@ -309,11 +309,11 @@ describe('data API — unpublished rows and private columns', () => {
     expect(result.body.rows[0].author_email).toBe('writer@store.test')
   })
 
-  it('leaves an app without a secret alone, where its server calls look like a browser', async () => {
+  it('serves an app deployed without its secret what it serves a browser', async () => {
     const run = bootRoute(undefined, { rows: POSTS })
     const result = await run('select', { tableName: 'teleport_blog_posts' })
     expect(result.status).toBe(200)
-    expect(result.queries[0]).not.toContain('published')
+    expect(result.queries[0]).toContain("status = 'published'")
   })
 })
 

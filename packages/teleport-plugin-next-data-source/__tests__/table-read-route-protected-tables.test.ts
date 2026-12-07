@@ -321,10 +321,63 @@ describe('per-table read routes — money and customer tables are read only by t
     expect(plain.queries.join('\n')).toMatch(/LIMIT 12/)
   })
 
-  it('keeps scanning a raw statement in an app with no secret to tell callers apart', async () => {
-    // No authentication, hence no store and no admin: the old scan still
-    // stands between a raw statement and any protected table.
-    const open = bootTableRoute('teleport_products', ADMIN_ROLES, { appSecret: null })
+  it('refuses a browser every raw statement in an app deployed without its secret', async () => {
+    // Every app with server routes is generated with a secret. Deployed
+    // without it, no caller can prove it is the app's own server, so the route
+    // serves structured reads and its own in-process calls only.
+    const unkeyed = bootTableRoute('teleport_products', ADMIN_ROLES, { appSecret: null })
+    for (const rawQuery of [
+      "SELECT 1 FROM team_members WHERE name = 'teleport_gift_cards'",
+      'SELECT code FROM teleport_gift_cards',
+      'DO $$BEGIN PERFORM 1; END$$',
+    ]) {
+      for (const headers of [
+        {},
+        { 'x-internal-data-secret': '' },
+        { 'x-internal-data-secret': 'x' },
+      ]) {
+        const result = await unkeyed({ handler: 'handler', query: { rawQuery }, headers })
+        expect(result.status).toBe(403)
+        expect(result.queries).toEqual([])
+      }
+    }
+    expect((await unkeyed({ handler: 'handler' })).status).toBe(200)
+    await expect(unkeyed.serverCall('fetchData')).resolves.toEqual([])
+  })
+
+  it('runs a server raw statement only as a read, inside a read-only transaction', async () => {
+    const read = await products({
+      handler: 'handler',
+      headers: internal,
+      query: { rawQuery: 'SELECT id FROM teleport_products' },
+    })
+    expect(read.status).toBe(200)
+    expect(read.queries).toEqual([
+      'BEGIN READ ONLY',
+      'SELECT id FROM teleport_products',
+      'ROLLBACK',
+    ])
+
+    for (const rawQuery of [
+      "DO $$BEGIN EXECUTE 'SELECT 1'; END$$",
+      '/* SELECT */ DO $$BEGIN NULL; END$$',
+      "do E'\\x'",
+      'CALL refresh_totals()',
+      'EXPLAIN ANALYZE SELECT 1',
+      "SELECT 'unterminated",
+    ]) {
+      const refused = await products({ handler: 'handler', headers: internal, query: { rawQuery } })
+      expect(refused.status).toBe(500)
+      expect(refused.queries).toEqual([])
+    }
+  })
+
+  it("keeps scanning the statements of the server's restricted SQL node", async () => {
+    // The AI data-query node presents the secret but runs SQL it did not
+    // write: trusted with raw SQL, never with a protected table.
+    const restricted = { ...internal, 'x-tq-restricted-sql': '1' }
+    const open = (params: { handler: 'handler'; query: Record<string, string> }) =>
+      products({ ...params, headers: restricted })
     for (const rawQuery of [
       'SELECT code FROM teleport_gift_cards',
       'SELECT * FROM "teleport_vouchers"',
@@ -364,16 +417,6 @@ describe('per-table read routes — money and customer tables are read only by t
       "SELECT $$it's fine$$ /* a /* nested */ note */ FROM team_members",
     ]) {
       expect((await open({ handler: 'handler', query: { rawQuery } })).status).toBe(200)
-    }
-    // A statement over a table a visitor only reads narrowed (the published
-    // posts, the active products) cannot be narrowed, so it is refused whole.
-    for (const rawQuery of [
-      "SELECT 1 FROM teleport_products WHERE name = 'teleport_gift_cards'",
-      'SELECT title, author_email FROM teleport_blog_posts',
-    ]) {
-      const refused = await open({ handler: 'handler', query: { rawQuery } })
-      expect(refused.status).toBe(403)
-      expect(refused.queries).toEqual([])
     }
   })
 

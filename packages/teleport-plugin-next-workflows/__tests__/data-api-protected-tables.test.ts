@@ -356,22 +356,23 @@ describe('data API — money tables are server-only', () => {
     ).toBe(200)
   })
 
-  it('keeps the old scan for an app with no secret to tell its own calls apart', async () => {
-    // No authentication, hence no store: nothing identifies a server call, so
-    // writes and raw statements stay open and only the money tables are held back.
-    const open = bootRoute(undefined)
-    expect(
-      (await open('create', { tableName: 'teleport_posts', columnMappings: { status: 'draft' } }))
-        .status
-    ).toBe(200)
-    expect(
-      (await open('raw-query', { query: 'SELECT 1 FROM teleport_products', params: [] })).status
-    ).toBe(200)
-    expect(
-      (await open('raw-query', { query: 'SELECT code FROM teleport_gift_cards', params: [] }))
-        .status
-    ).toBe(403)
-    expect((await open('select', { tableName: 'teleport_orders' })).status).toBe(403)
+  it('refuses every write and statement in an app deployed without its secret', async () => {
+    // Every app with server routes is generated with a secret. Deployed without
+    // it, no caller can prove it is the app's own server: none writes, none
+    // sends a statement, whatever header it carries.
+    const unkeyed = bootRoute(undefined)
+    for (const headers of [{}, { 'x-internal-data-secret': '' }, { 'x-tq-restricted-sql': '1' }]) {
+      for (const [operation, body] of [
+        ['create', { tableName: 'teleport_posts', columnMappings: { status: 'draft' } }],
+        ['raw-query', { query: 'SELECT 1 FROM teleport_products', params: [] }],
+        ['raw-query', { query: 'SELECT code FROM teleport_gift_cards', params: [] }],
+        ['select', { tableName: 'teleport_orders' }],
+      ] as Array<[string, Record<string, unknown>]>) {
+        const result = await unkeyed(operation, body, headers)
+        expect(result.status).toBe(403)
+        expect(result.queries).toEqual([])
+      }
+    }
   })
 
   it('refuses a raw query that mentions the ledger, quoted or schema-qualified', async () => {

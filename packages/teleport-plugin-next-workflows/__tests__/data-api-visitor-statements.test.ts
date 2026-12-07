@@ -178,12 +178,11 @@ describe('data API — a statement run for a visitor reads what a visitor is ser
     expect(result.queries).toEqual(['SELECT name FROM team_members'])
   })
 
-  it('is asked for by the step itself, so it holds in an app without a secret too', async () => {
+  it('is refused whole in an app deployed without its secret, where no step can prove itself', async () => {
     const run = bootRoute(undefined, POSTS)
     const result = await run('SELECT * FROM teleport_blog_posts', { 'x-tq-restricted-sql': '1' })
-    expect(result.status).toBe(200)
-    expect(result.queries[0]).toContain("WHERE (status = 'published')")
-    expect(result.body.rows[0]).not.toHaveProperty('author_email')
+    expect(result.status).toBe(403)
+    expect(result.queries).toEqual([])
   })
 
   it("leaves the server's own statements whole: drafts and the author email included", async () => {
