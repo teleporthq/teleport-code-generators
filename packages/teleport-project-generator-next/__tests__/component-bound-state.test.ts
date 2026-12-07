@@ -206,6 +206,9 @@ const runEffect = (
   return { requests, values, errors, cleanup, settle }
 }
 
+// A statement the route runs for a caller is read inside a read-only transaction.
+const readOnly = (statement: string) => ['BEGIN READ ONLY', statement, 'ROLLBACK']
+
 describe('a component state bound to a table, on the generated site', () => {
   let project: GeneratedFolder
   let showcase: string
@@ -389,7 +392,7 @@ describe('a component state filled by an SQL statement, on the generated site', 
 
     expect(reply.status).toBe(200)
     expect(reply.body.success).toBe(true)
-    expect(reply.queries).toEqual([BEST_SELLERS])
+    expect(reply.queries).toEqual(readOnly(BEST_SELLERS))
     expect(reply.body.data).toHaveLength(1)
     expect(reply.body.data[0]).toMatchObject({ id: 'r1', name: 'Row' })
     expect(reply.body.data[0]).not.toHaveProperty('password')
@@ -410,7 +413,7 @@ describe('a component state filled by an SQL statement, on the generated site', 
     })
 
     expect(reply.status).toBe(200)
-    expect(reply.queries).toEqual([BEST_SELLERS])
+    expect(reply.queries).toEqual(readOnly(BEST_SELLERS))
   })
 
   it('hands a browser no more rows than a read route does', async () => {
@@ -434,7 +437,7 @@ describe('a component state filled by an SQL statement, on the generated site', 
 
     const staff = await route({ session: { role: 'staff' } })
     expect(staff.status).toBe(200)
-    expect(staff.queries).toEqual([AGENDA])
+    expect(staff.queries).toEqual(readOnly(AGENDA))
   })
 
   it('answers whoever one of its pages admits, when several show the component', async () => {
@@ -480,15 +483,15 @@ describe('a component state filled by an SQL statement, on the generated site', 
     const reply = await boot('studio-showcase', CATALOGUE)({})
 
     expect(reply.status).toBe(200)
-    expect(reply.queries).toHaveLength(1)
+    expect(reply.queries).toHaveLength(3)
     // The catalogue read for a visitor: the statement runs over the rows the
     // storefront publishes, not over the table.
-    expect(reply.queries[0]).toMatch(
+    expect(reply.queries[1]).toMatch(
       new RegExp(
         `^WITH "${CATALOGUE_TABLE}" AS \\(SELECT .* FROM "${CATALOGUE_TABLE}" AS __brp_rows WHERE \\(`
       )
     )
-    expect(reply.queries[0].endsWith(CATALOGUE)).toBe(true)
+    expect(reply.queries[1].endsWith(CATALOGUE)).toBe(true)
   })
 
   it('serves a visitor nothing of a table a visitor may not read', async () => {
@@ -508,12 +511,12 @@ describe('a component state filled by an SQL statement, on the generated site', 
     expect((await orders({ session: { role: 'staff' } })).status).toBe(403)
     const admin = await orders({ session: { role: 'admin' } })
     expect(admin.status).toBe(200)
-    expect(admin.queries).toEqual([ORDERS])
+    expect(admin.queries).toEqual(readOnly(ORDERS))
     expect(admin.body.data).toHaveLength(1)
 
     // The whole catalogue, drafts included: what the admin page itself reads.
     const catalogue = await boot('order-totals', CATALOGUE)({ session: { role: 'admin' } })
-    expect(catalogue.queries).toEqual([CATALOGUE])
+    expect(catalogue.queries).toEqual(readOnly(CATALOGUE))
   })
 
   it('keeps one route per component and statement, each beside the data-source module it runs through', () => {

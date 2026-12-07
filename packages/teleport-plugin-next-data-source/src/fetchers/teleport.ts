@@ -324,6 +324,13 @@ function assertRawQuerySafe(rawQuery) {
       throw new Error('rawQuery contains a blocked statement')
     }
   }
+  // A read opens with SELECT, WITH, VALUES or TABLE once comments and literals
+  // are out; anything else (a DO block, a procedure call) is code, not a read.
+  var cleaned = __taCleanSql(trimmed)
+  var opening = cleaned.ok ? cleaned.text.replace(/^[\\s(]+/, '') : ''
+  if (!/^(?:select|with|values|table)\\b/i.test(opening)) {
+    throw new Error('rawQuery must be a single read statement')
+  }
 }
 
 export default async function handler(req, res) {
@@ -345,7 +352,14 @@ ${generateReadGuardCall(tableName, 'req.query && req.query.rawQuery')}
       // A page's own statement, read for a visitor, runs over the rows a
       // visitor is served of every narrowed table it names.
       const rawSql = __rowAccess.narrowRaw ? __brpNarrowRawQuery(req.query.rawQuery) : req.query.rawQuery
-      const rawResult = await client.query(rawSql)
+      // Whatever the statement calls, it cannot write.
+      await client.query('BEGIN READ ONLY')
+      let rawResult
+      try {
+        rawResult = await client.query(rawSql)
+      } finally {
+        await client.query('ROLLBACK').catch(() => undefined)
+      }
       const rawRows = Array.isArray(rawResult?.rows) ? rawResult.rows : []
       const rawPlain = rawRows.map((row) =>
         row && typeof row.toJSON === 'function' ? row.toJSON() : row

@@ -575,9 +575,9 @@ export const pageReadsAsStore = (
  *  - `__taIsRestrictedRequest(req)` — a server-side node that presents the app
  *    secret but runs SQL it did not write (the AI data-query node): trusted to
  *    run raw SQL, never trusted with the protected tables.
- *  - `__taBrowserIsReadOnly(req)` — true for a browser in an app that has an
- *    app secret: every server-side caller identifies itself there, so a browser
- *    reads through the structured routes only — no raw SQL, no writes.
+ *  - `__taBrowserIsReadOnly(req)` — true for every caller that is not the
+ *    app's own server: a browser reads through the structured routes only — no
+ *    raw SQL, no writes — whether or not the app was deployed with its secret.
  *  - `__taNormalizeTable(name)` — the bare table a spelling names.
  *  - `__taSqlMentionsTable(sql, table)` — the statement names the table as an
  *    identifier (bare, double-quoted or schema-qualified; comments and string
@@ -692,11 +692,13 @@ function __taIsVisitorView(req) {
 
 // Generated browser code reads through the structured routes and never sends
 // SQL or a write of its own — every data node runs server-side and presents
-// the secret. So where a secret exists to tell the two apart, anything else a
-// browser sends is refused whole: no statement scan has to be right about it.
-// An app without one (no authentication, hence no store) keeps the scan.
+// the secret. So anything else a browser sends is refused whole: no statement
+// scan has to be right about it. Every app with server routes is generated
+// with a secret; one deployed without it has no server caller that can prove
+// itself, so it serves structured reads only, like the rest of the runtime
+// that verifies nothing without one.
 function __taBrowserIsReadOnly(req) {
-  return !!process.env.NEXTAUTH_SECRET && !__taIsInternalRequest(req) && !__taIsRestrictedRequest(req);
+  return !__taIsInternalRequest(req) && !__taIsRestrictedRequest(req);
 }
 
 // Comments and string literals out, so a table name inside a string neither
