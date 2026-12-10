@@ -26,6 +26,7 @@ import * as AccountFields from './utils/account-fields'
 import * as SubscriptionAccess from './utils/subscription-access'
 import * as PageAccess from './utils/page-access'
 import * as DataExposure from './utils/data-exposure'
+import * as BoundHtmlTrust from './utils/bound-html-trust'
 import * as FontPreconnect from './utils/font-preconnect'
 import * as EmailDate from './utils/email-date'
 import * as EmailSender from './utils/email-sender'
@@ -43,6 +44,7 @@ import * as StateBindings from './state-bindings'
 import * as WebPush from './utils/web-push'
 import * as InlineScriptErrorGuard from './utils/inline-script-error-guard'
 import * as OwnerColumns from './utils/owner-columns'
+import * as AuthorCodeShadow from './utils/author-code-shadow'
 
 export {
   Constants,
@@ -73,6 +75,7 @@ export {
   SubscriptionAccess,
   PageAccess,
   DataExposure,
+  BoundHtmlTrust,
   FontPreconnect,
   EmailDate,
   EmailSender,
@@ -90,4 +93,5 @@ export {
   WebPush,
   InlineScriptErrorGuard,
   OwnerColumns,
+  AuthorCodeShadow,
 }

@@ -1,4 +1,5 @@
 import { UIDLInvoiceSettings } from '@teleporthq/teleport-types'
+import { AuthorCodeShadow } from '@teleporthq/teleport-shared'
 
 // Emits the HTML-building half of `utils/invoices/pdf-generator.js`.
 //
@@ -619,7 +620,8 @@ function collectReferencedStyleClasses(referencedStyles) {
 // Safe-ish expression evaluator. The UIDL expressions are authored by the
 // GUI and reach us through the generator build, so they're trusted input;
 // still, we run them in a bounded scope — only the destructured keys are
-// visible, no global \`process\` / \`require\` / \`this\` access.
+// visible, no \`require\` or \`this\`, and \`process\` / \`globalThis\` /
+// \`global\` are the shadow above.
 //
 // IMPORTANT: \`Function\` (no \`new\`) creates a function just like
 // \`new Function\` — \`new Function.apply(null, args)\` parses as
@@ -627,18 +629,23 @@ function collectReferencedStyleClasses(referencedStyles) {
 // function with ZERO args, so every \`invoiceData?.X?.Y\` expression
 // received an undefined \`invoiceData\`. That bug rendered every field
 // in the invoice PDF empty. The call must be \`Function.apply(null, args)\`.
+// The expressions read \`process\`, \`globalThis\` and \`global\` from this
+// shadow (teleport-shared author-code-shadow.ts): no platform secret.
+${AuthorCodeShadow.generateAuthorCodeShadowSource()}
+
 var __exprCache = {};
 function evaluateExpression(expr, scope) {
   if (typeof expr !== 'string' || !expr) return '';
   try {
     var keys = Object.keys(scope).sort();
+    var shadow = __tqAuthorShadow(keys);
     var cacheKey = expr + '|' + keys.join(',');
     var fn = __exprCache[cacheKey];
     if (!fn) {
-      fn = Function.apply(null, keys.concat(['"use strict"; return (' + expr + ');']));
+      fn = Function.apply(null, keys.concat(shadow.names, ['"use strict"; return (' + expr + ');']));
       __exprCache[cacheKey] = fn;
     }
-    var args = keys.map(function (k) { return scope[k]; });
+    var args = keys.map(function (k) { return scope[k]; }).concat(shadow.values);
     var val = fn.apply(null, args);
     if (val === null || val === undefined) return '';
     if (typeof val === 'object') {
@@ -957,8 +964,9 @@ function evalCollection(source, scope) {
   if (typeof source !== 'string') return [];
   try {
     var keys = Object.keys(scope).sort();
-    var fn = Function.apply(null, keys.concat(['"use strict"; return (' + source + ');']));
-    var args = keys.map(function (k) { return scope[k]; });
+    var shadow = __tqAuthorShadow(keys);
+    var fn = Function.apply(null, keys.concat(shadow.names, ['"use strict"; return (' + source + ');']));
+    var args = keys.map(function (k) { return scope[k]; }).concat(shadow.values);
     var out = fn.apply(null, args);
     return Array.isArray(out) ? out : [];
   } catch (_e) {
@@ -1238,7 +1246,8 @@ function replacePlaceholders(template, data) {
       amountDue: formatCurrencyValue(inv.amountDue != null ? inv.amountDue : inv.total, sym),
       companyName: comp.name || '',
       companyEmail: comp.email || '',
-      invoiceUrl: inv.pdfUrl || '',
+      // An email needs the whole address: the site's own protected route.
+      invoiceUrl: inv.pdfLink || inv.pdfUrl || '',
     };
     return map[key] != null ? map[key] : match;
   });
@@ -1269,6 +1278,7 @@ function buildDataContext(invoiceData) {
       currencySymbol: invoiceData.currencySymbol || '$',
       notes: invoiceData.notes || '',
       pdfUrl: invoiceData.pdfUrl || '',
+      pdfLink: invoiceData.pdfLink || '',
     },
     customer: {
       name: invoiceData.customerName || '',

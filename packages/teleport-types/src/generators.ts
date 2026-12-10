@@ -269,6 +269,27 @@ export interface GeneratorOptions {
   // protection of each) — a page plugin sees only its own page. See
   // `DataExposure.resolveDataExposure` in teleport-shared.
   dataExposure?: ProjectDataExposure
+  // Where each bound HTML value can come from, decided once from the WHOLE
+  // project: which table columns a site visitor writes, and what every
+  // instance of a component hands its props. A component plugin sees only its
+  // own component. See `BoundHtmlTrust.resolveBoundHtmlTrust` in teleport-shared.
+  boundHtmlTrust?: ProjectBoundHtmlTrust
+}
+
+/**
+ * Where a bound value comes from: content the site's team wrote (`trusted`),
+ * anything a visitor may have written or that cannot be traced
+ * (`untrusted`), or a path into a table's row (`path[0]` is the column).
+ */
+export type BoundHtmlSource = 'trusted' | 'untrusted' | { table: string; path: string[] }
+
+export interface ProjectBoundHtmlTrust {
+  /** By bare table name: the columns a site visitor writes, `'*'` for all of them. */
+  visitorColumns: Record<string, string[] | '*'>
+  /** By component key, then prop name: every source an instance hands the prop. */
+  componentProps: Record<string, Record<string, BoundHtmlSource[]>>
+  /** By resource id: the table the resource reads (absent for a CMS's own content). */
+  resourceTables: Record<string, string>
 }
 
 /**
@@ -389,6 +410,13 @@ export interface GeneratorFactoryParams {
   variation?: StyleVariation
   strictHtmlWhitespaceSensitivity?: boolean
   standaloneHtmlComponents?: boolean
+  /**
+   * Plain CSS output only: an element's own styles are written under its class
+   * twice (`.title.title`), the weight the Next export and the editor give
+   * them. A project export asks for it; the bare component generator does not,
+   * because the editor's AI code view reads its selectors one class at a time.
+   */
+  doubleElementClass?: boolean
 }
 
 export type ComponentGeneratorInstance = (params?: GeneratorFactoryParams) => ComponentGenerator

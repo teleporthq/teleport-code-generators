@@ -37,6 +37,7 @@ export {
 }
 
 export type { ConditionReferenceRegistry } from './node-handlers/node-to-jsx/utils'
+export { isRichContentElement } from './utils/rich-content'
 export { default as createHTMLTemplateSyntax } from './node-handlers/node-to-html'
 export { default as createJSXSyntax } from './node-handlers/node-to-jsx'
 

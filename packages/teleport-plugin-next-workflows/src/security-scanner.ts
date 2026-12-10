@@ -35,7 +35,9 @@ export const PROTECTED_ENV_NAMES = [
   'TELEPORT_CRON_SECRET',
   'TELEPORT_CRON_SECRET_PREVIOUS',
   'NEXTAUTH_SECRET',
+  'NEXTAUTH_SECRET_PREVIOUS',
   'AUTH_PEPPER_SECRET',
+  'AUTH_PEPPER_SECRET_PREVIOUS',
   'VERCEL_AUTOMATION_BYPASS_SECRET',
   'TQ_CACHE_SECRET',
   // The site's newsletter service key and the services worker's address: only
@@ -138,7 +140,48 @@ export const SANDBOX_ESCAPE_PATTERNS: ReadonlyArray<{
     message: 'iterates the global object',
     pattern: /\bfor\s*\(\s*(?:var|let|const)?\s*\w+\s+(?:in|of)\s+(?:globalThis|global)\b/,
   },
+  {
+    ruleId: 'indirect-process-access',
+    message: 'reaches Node internals through process.binding or process.report',
+    pattern: /\bprocess\s*(?:\?\.\s*|\.\s*|\[\s*["'`])(?:binding|report)\b/,
+  },
+  {
+    ruleId: 'indirect-process-access',
+    message:
+      'names a Node internal that loads modules or native code (getBuiltinModule, mainModule, _linkedBinding, dlopen)',
+    pattern: /\b(?:getBuiltinModule|mainModule|_linkedBinding|dlopen)\b/,
+  },
+  {
+    ruleId: 'indirect-process-access',
+    message: 'reaches the global object through itself',
+    pattern: /\b(?:globalThis|global)\s*(?:\?\.\s*|\.\s*|\[\s*["'`])(?:globalThis|global)\b/,
+  },
+  {
+    ruleId: 'indirect-process-access',
+    message: 'reads the global object through a property descriptor or __lookupGetter__',
+    pattern:
+      /\b(?:Object|Reflect)\s*\.\s*getOwnPropertyDescriptor\s*\(\s*(?:globalThis|global)\b|\b__lookup[GS]etter__\b/,
+  },
 ]
+
+/**
+ * The members of `process` that reach Node itself: a built-in module
+ * (`getBuiltinModule('child_process')`, `mainModule.require`), native bindings,
+ * or the diagnostic report, which lists every environment variable. The
+ * runtime shadow in `general-custom-js.ts` hides the same members.
+ *
+ * SAME LIST, kept in sync with `PROCESS_INTERNAL_MEMBERS` in
+ * teleport-gui/packages/workflow-schema/src/security/sandbox-escape-patterns.ts
+ * and teleport-services-worker/src/modules/vercel/security/sandbox-escape-patterns.ts.
+ */
+export const PROCESS_INTERNAL_MEMBERS = [
+  'getBuiltinModule',
+  'mainModule',
+  'binding',
+  '_linkedBinding',
+  'dlopen',
+  'report',
+] as const
 
 /**
  * Joins adjacent string literals (`'const' + 'ructor'` → `'constructor'`), so a
@@ -398,7 +441,7 @@ export function scanForObviousViolations(rawCode: string): ScannerFinding[] {
     out.push({ rule: 'sandbox-escape-with', message: 'uses a with statement' })
   }
   if (
-    /\brequire\s*\(\s*["'`](?:fs(?:\/promises)?|child_process|cluster|worker_threads|process|vm|inspector|dgram|v8|node:[^"'`]+)["'`]/.test(
+    /\brequire\s*\(\s*["'`](?:fs(?:\/promises)?|child_process|cluster|worker_threads|process|module|vm|inspector|dgram|v8|node:[^"'`]+)["'`]/.test(
       code
     )
   ) {
@@ -408,7 +451,7 @@ export function scanForObviousViolations(rawCode: string): ScannerFinding[] {
     })
   }
   if (
-    /\bimport\s*\(\s*["'`](?:fs(?:\/promises)?|child_process|cluster|worker_threads|process|vm|inspector|dgram|v8|node:[^"'`]+)["'`]/.test(
+    /\bimport\s*\(\s*["'`](?:fs(?:\/promises)?|child_process|cluster|worker_threads|process|module|vm|inspector|dgram|v8|node:[^"'`]+)["'`]/.test(
       code
     )
   ) {

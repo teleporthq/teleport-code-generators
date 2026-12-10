@@ -118,8 +118,10 @@ describe('NextPasswordWallProjectPlugin', () => {
     expect(wrapped).toContain('export default __tqWalledMiddleware;')
     expect(wrapped).not.toContain('export default middleware;')
     expect(wrapped.indexOf('var gate = await __tqWallGate(request, event);')).toBeGreaterThan(-1)
-    expect(wrapped).toContain(`matcher: ${WALL_MATCHER}`)
-    expect(wrapped).not.toContain('favicon')
+    // The auth entries stay as they were, the wall's are added after them.
+    expect(wrapped).toContain(
+      "matcher: ['/', '/((?!api(?:/|$)|_next/static|_next/image|favicon\\\\.ico).*)', '/((?!api(?:/|$)|_next/static/).*)'],"
+    )
     expect(wrapped.match(/export const config = \{/g)).toHaveLength(1)
     expect(wrapped).toContain("from './utils/site-wall'")
   })
@@ -151,6 +153,77 @@ describe('NextPasswordWallProjectPlugin', () => {
     const route = buildSignInRouteSource()
     expect(route).toContain('res.status(direct ? 200 : 401).send(renderPasswordPage())')
     expect(route).toContain("req.query.page === '1'")
+  })
+})
+
+/**
+ * The paths a middleware's `config.matcher` runs it on, read the way Next.js
+ * compiles the entries: '/' is the home page alone, '/(<pattern>)' every path
+ * the pattern matches whole.
+ */
+const matchedBy = (source: string) => {
+  const line = /matcher: \[([^\]]*)\]/.exec(source)
+  expect(line).not.toBeNull()
+  const patterns = (line![1].match(/'(?:[^'\\]|\\.)*'/g) || []).map((quoted) => {
+    const entry = quoted.slice(1, -1).replace(/\\\\/g, '\\')
+    if (entry === '/') {
+      return /^\/$/
+    }
+    const group = /^\/\((.*)\)$/.exec(entry)
+    expect(group).not.toBeNull()
+    return new RegExp('^/(' + group![1] + ')$')
+  })
+  return (path: string) => patterns.some((pattern) => pattern.test(path))
+}
+
+describe('the paths the wall runs on', () => {
+  const authSource = generateMiddlewareFile({
+    authPages: { signIn: { route: '/sign-in' } },
+    pageProtection: { p1: { route: '/account', requiresAuth: true, allowedRoles: [] } },
+  } as never)
+  const standaloneRuns = matchedBy(buildStandaloneWallMiddleware())
+  const wrapped = matchedBy(wrapMiddlewareWithWall(authSource))
+
+  it('walls a page whose path only starts with "api", and the page data a locale reads', () => {
+    for (const runs of [standaloneRuns, wrapped]) {
+      for (const page of [
+        '/',
+        '/apiary',
+        '/api-docs',
+        '/apis',
+        '/about',
+        '/_next/data/build-1/index.json',
+        '/_next/data/build-1/es/apiary.json',
+        '/_next/staticky',
+      ]) {
+        expect(runs(page)).toBe(true)
+      }
+    }
+  })
+
+  it('leaves the API routes and the hashed assets alone', () => {
+    for (const runs of [standaloneRuns, wrapped]) {
+      for (const open of ['/api', '/api/', '/api/x', '/api/site-password', '/_next/static/x.js']) {
+        expect(runs(open)).toBe(false)
+      }
+    }
+  })
+
+  it('keeps every path the members-only middleware ran on', () => {
+    const auth = matchedBy(authSource)
+    for (const path of [
+      '/',
+      '/account',
+      '/api-keys',
+      '/apiary',
+      '/_next/data/build-1/account.json',
+      '/about',
+    ]) {
+      expect(auth(path)).toBe(true)
+      expect(wrapped(path)).toBe(true)
+    }
+    const authLine = /matcher: (\[[^\]]*\])/.exec(authSource)![1].slice(1, -1)
+    expect(wrapMiddlewareWithWall(authSource)).toContain(`matcher: [${authLine}, `)
   })
 })
 

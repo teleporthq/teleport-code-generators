@@ -101,6 +101,35 @@ describe('restricted steps on a public route', () => {
     ])
   })
 
+  it('keeps publishing a webhook whose signature check is "custom", as before; an unsigned one is refused', () => {
+    const webhook = (id: string, webhookConfig: Record<string, unknown>) =>
+      pageWorkflow([node(id, 'push-send-notification')], {
+        trigger: { type: 'event-webhook-received' },
+        webhookConfig: { urlPath: `notify-${id}`, ...webhookConfig },
+      })
+    const workflows = {
+      workflows: {
+        custom: webhook('p', {
+          verifySignature: true,
+          signatureAlgorithm: 'custom',
+          signatureSecret: 'HOOK',
+        }),
+        signed: webhook('q', {
+          verifySignature: true,
+          signatureAlgorithm: 'hmac-sha256',
+          signatureSecret: 'HOOK',
+        }),
+        unsigned: webhook('r', { verifySignature: false }),
+      },
+    }
+    expect(findPublicRestrictedSteps(workflows).map((r) => r.nodeId)).toEqual(['r'])
+    expect(() =>
+      assertNoPublicRestrictedSteps({
+        workflows: { custom: workflows.workflows.custom, signed: workflows.workflows.signed },
+      })
+    ).not.toThrow()
+  })
+
   it('refuses push, delete and list for any signed-in user, or a role that is not staff', () => {
     const anyUser = { requiresAuth: true, allowedRoles: [] as string[], derivedFrom: 'page' }
     const member = { requiresAuth: true, allowedRoles: ['member'], derivedFrom: 'page' }

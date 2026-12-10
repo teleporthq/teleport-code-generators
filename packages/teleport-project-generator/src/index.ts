@@ -1,4 +1,10 @@
-import { DataExposure, GenericUtils, StringUtils, UIDLUtils } from '@teleporthq/teleport-shared'
+import {
+  BoundHtmlTrust,
+  DataExposure,
+  GenericUtils,
+  StringUtils,
+  UIDLUtils,
+} from '@teleporthq/teleport-shared'
 import { Validator, Parser } from '@teleporthq/teleport-uidl-validator'
 import { applyFontFallbacks } from './font-fallbacks'
 import {
@@ -326,6 +332,10 @@ export class ProjectGenerator implements ProjectGeneratorType {
       // that bind it (see DataExposure.resolveDataExposure) — whether or not the
       // UIDL lists its data sources (a managed database may not be listed).
       dataExposure: DataExposure.resolveDataExposure(uidl),
+      // Read after createPageUIDLs and resolveLocalDependencies, like the
+      // exposure: where every bound HTML value comes from, so the team's own
+      // content is injected as written and a visitor's is sanitized.
+      boundHtmlTrust: BoundHtmlTrust.resolveBoundHtmlTrust(uidl),
       ...(uidl.ecommerceSettings && {
         ecommerceSettings: uidl.ecommerceSettings,
       }),

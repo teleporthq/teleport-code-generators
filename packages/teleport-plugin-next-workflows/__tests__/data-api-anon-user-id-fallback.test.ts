@@ -1,4 +1,5 @@
 import { generateDataAPIRoute } from '../src/data-api-route-generator'
+import { loadHandler } from './_helpers/load-handler'
 
 // Regression guard for "guest places order, lands on
 // /order-details/<num>, then bounces to home before the page can
@@ -266,5 +267,39 @@ describe('data-create-item / data-update-item workflow handlers: anon-id hint', 
     // length check is the guard.
     const src = dataCreateItem.generateHandler() as string
     expect(src).toContain('__cv.anonymousUserId.length > 0')
+  })
+})
+
+describe('data-delete-item: a guest’s delete carries its guest id, as an update does', () => {
+  const GUEST = '5b0c8f1e-7a2d-4c3b-9e8f-1a2b3c4d5e6f'
+  const FILTERS = [{ field: 'user_id', operator: '=', value: GUEST }]
+
+  const sentBody = async (context: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const bodies: Array<Record<string, unknown>> = []
+    const original = (globalThis as any).fetch
+    ;(globalThis as any).fetch = async (_url: string, init: { body: string }) => {
+      bodies.push(JSON.parse(init.body))
+      return { ok: true, json: async () => ({ deletedCount: 1 }) }
+    }
+    try {
+      await loadHandler('data-delete-item')(
+        { dataSourceId: 'ds', tableName: 'favourites', filters: FILTERS },
+        { __baseUrl: 'http://x', ...context }
+      )
+    } finally {
+      ;(globalThis as any).fetch = original
+    }
+    return bodies[0]
+  }
+
+  it('sends the guest id a resolve-user step left in the context', async () => {
+    const body = await sentBody({ resolve_user: { userId: null, anonymousUserId: GUEST } })
+    expect(body).toEqual({ tableName: 'favourites', filters: FILTERS, __anonymousUserId: GUEST })
+  })
+
+  it('sends none for a signed-in visitor or a run without a guest id', async () => {
+    const signedIn = await sentBody({ resolve_user: { userId: 'u-1', anonymousUserId: '' } })
+    expect(signedIn).toEqual({ tableName: 'favourites', filters: FILTERS })
+    expect(await sentBody({})).toEqual({ tableName: 'favourites', filters: FILTERS })
   })
 })

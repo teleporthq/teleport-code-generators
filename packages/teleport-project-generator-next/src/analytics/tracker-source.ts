@@ -1360,7 +1360,9 @@ function readOwnerHeatmapToken() {
   }
 }
 
-function heatmapUrl(token, path, vc) {
+// The token is not part of the address: it goes in the x-heatmap-token header
+// (showOwnerHeatmap), so no request log on the way keeps it.
+function heatmapUrl(path, vc) {
   const to = new Date()
   const from = new Date(to.getTime() - HEAT_RANGE_DAYS * 86400000)
   let tz = 'UTC'
@@ -1373,9 +1375,7 @@ function heatmapUrl(token, path, vc) {
     SERVER_URL.replace(/\\/$/, '') +
     '/stats/public/heatmap/' +
     PUBLIC_KEY +
-    '?token=' +
-    encodeURIComponent(token) +
-    '&path=' +
+    '?path=' +
     encodeURIComponent(path) +
     '&vc=' +
     vc +
@@ -1683,7 +1683,7 @@ export function showOwnerHeatmap(token) {
   }
   const vc = viewportClass()
   const path = window.location.pathname || '/'
-  return fetch(heatmapUrl(token, path, vc), { method: 'GET' })
+  return fetch(heatmapUrl(path, vc), { method: 'GET', headers: { 'x-heatmap-token': token } })
     .then(function (response) {
       if (!response || response.status >= 400 || typeof response.json !== 'function') {
         throw new Error('heatmap unavailable')

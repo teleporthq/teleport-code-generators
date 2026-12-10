@@ -86,11 +86,18 @@ describe('what the head shares', () => {
   })
 
   it('names the slug per locale from the translated columns', () => {
-    const post = buildPost({ locales: ['en', 'ro', 'de'] })(
+    const post = buildPost({ locales: ['en', 'ro', 'de', 'fr'] })(
       { ...POST, ro_slug: 'conecteaza-un-domeniu', de_slug: '' },
       { mainLanguage: 'en', currentLanguage: 'ro' }
     )
-    expect(post.slugByLocale).toEqual({ en: 'connect-a-domain', ro: 'conecteaza-un-domeniu' })
+    // A language without a slug of its own is at the main slug — where its
+    // listing links to — never at the slug of the language being read (ro).
+    expect(post.slugByLocale).toEqual({
+      en: 'connect-a-domain',
+      ro: 'conecteaza-un-domeniu',
+      de: 'connect-a-domain',
+      fr: 'connect-a-domain',
+    })
     expect(buildPost()({ ...POST }).slugByLocale).toEqual({})
   })
 })

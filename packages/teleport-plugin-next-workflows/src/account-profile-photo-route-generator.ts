@@ -16,6 +16,7 @@
 import { generatePgClientCode } from './pg-client-code'
 import { generateCommonJsSessionTokenResolverCode } from './session-cookie-resolver'
 import { securityRuntimeSpecifier } from './security-runtime'
+import { SAME_ORIGIN_GUARD_SOURCE } from './same-origin-guard'
 
 /** ⛔ PAIRED with `PROFILE_PHOTO_RELEASE_ROUTE` in teleport-gui `features/authentication/constants/profile-photo.ts`. */
 export const ACCOUNT_PROFILE_PHOTO_ROUTE = '/api/account/profile-photo'
@@ -30,22 +31,13 @@ export const PROFILE_PHOTO_UPLOAD_FOLDER = 'profile-photos'
 /** Storage file ids are UUIDs: anything else in the address is not one of its files. */
 export const FILE_ID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 
-/** `isSameOrigin(req)`: a browser call from the site's own pages (no header: a server, allowed). */
-export const UPLOAD_RELEASE_SAME_ORIGIN_SOURCE = `function isSameOrigin(req) {
-  var site = req.headers['sec-fetch-site'];
-  if (site) {
-    return site === 'same-origin';
-  }
-  var origin = req.headers.origin;
-  if (!origin) {
-    return true;
-  }
-  try {
-    return new URL(origin).host === req.headers.host;
-  } catch (error) {
-    return false;
-  }
-}
+/**
+ * `isSameOrigin(req)`: a browser call from the site's own pages (no header: a
+ * server, allowed). The one check every state-changing route runs
+ * (same-origin-guard.ts).
+ */
+export const UPLOAD_RELEASE_SAME_ORIGIN_SOURCE = `${SAME_ORIGIN_GUARD_SOURCE}
+var isSameOrigin = __tqIsSameOriginRequest;
 `
 
 /** `storage(path, method)`: a call of the storage worker for the site's project, with its key. */

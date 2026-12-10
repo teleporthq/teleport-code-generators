@@ -32,6 +32,12 @@ export const USE_TRANSLATIONS_HOOK: UIDLExternalDependency = {
   },
 }
 
+/**
+ * Page prop with the page's own route parameters per language, set by the
+ * details page's getStaticProps (teleport-plugin-next-static-props).
+ */
+const LOCALE_PARAMS_PROP = 'tqLocaleParams'
+
 export const createJSXHeadConfigPlugin: ComponentPluginFactory<JSXHeadPluginConfig> = (config) => {
   const {
     componentChunkName = 'jsx-component',
@@ -478,29 +484,47 @@ export const createJSXHeadConfigPlugin: ComponentPluginFactory<JSXHeadPluginConf
 
   /**
    * For a locale's hreflang link: a route parameter the row localizes reads
-   * `props?.<entity>?.<map>?.["<locale>"] ?? router.query.<param>`; any other
-   * parameter stays the route's own.
+   * `props?.<entity>?.<map>?.["<locale>"]`, then the page's own parameters in
+   * that language (`props?.tqLocaleParams?.["<locale>"]?.<param>`, which a
+   * details page addressed by a translatable column hands over — see
+   * teleport-plugin-next-static-props), then `router.query.<param>`: the
+   * route's own value, right for a parameter no language changes.
    */
   const buildLocalizedParamExpression =
     (localizedParams: UIDLCanonicalAsset['localizedParams'], locale: string) =>
     (paramName: string): types.Expression => {
+      const candidates: types.Expression[] = []
       const reference = localizedParams?.[paramName]
       if (
-        reference?.type !== 'dynamic' ||
-        reference.content.referenceType !== 'prop' ||
-        !reference.content.refPath?.length
+        reference?.type === 'dynamic' &&
+        reference.content.referenceType === 'prop' &&
+        reference.content.refPath?.length
       ) {
-        return buildRouterQueryParam(paramName)
+        candidates.push(
+          types.optionalMemberExpression(
+            buildPropsChainExpression(reference.content.refPath),
+            types.stringLiteral(locale),
+            true,
+            true
+          )
+        )
       }
-      return types.logicalExpression(
-        '??',
+      candidates.push(
         types.optionalMemberExpression(
-          buildPropsChainExpression(reference.content.refPath),
-          types.stringLiteral(locale),
-          true,
+          types.optionalMemberExpression(
+            buildPropsChainExpression([LOCALE_PARAMS_PROP]),
+            types.stringLiteral(locale),
+            true,
+            true
+          ),
+          types.identifier(paramName),
+          false,
           true
-        ),
-        buildRouterQueryParam(paramName)
+        )
+      )
+      // Left-nested, so it prints as `a ?? b ?? c` without parentheses.
+      return [...candidates, buildRouterQueryParam(paramName)].reduce((value, fallback) =>
+        types.logicalExpression('??', value, fallback)
       )
     }
 

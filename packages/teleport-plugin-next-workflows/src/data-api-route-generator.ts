@@ -310,9 +310,8 @@ function recordLowStockEvents(req, rows, threshold) {
  * knowledge base, `information_schema`, a `pg_*` catalog or statistics view —
  * is refused, rather than refused only when a list of dangerous names
  * remembered it. (An app without a secret cannot tell its server calls from a
- * browser's; there `assertNoSystemCatalogRead` still keeps the catalogs out, and
- * the shared protected set — `TableAccess.PROTECTED_TABLES`, the AI assistant's
- * tables among them — the store's private tables.)
+ * browser's, so there every caller counts as a browser: it reads only what a
+ * browser may read, and writes nothing.)
  */
 export const BROWSER_READABLE_TABLES: ReadonlyArray<string> = [
   'teleport_products',
@@ -564,10 +563,13 @@ function buildWhereClause(filters, queryParams, startIndex, options) {
     }
     var value = f.destination !== undefined ? f.destination : f.value;
     var operand = f.operand || f.operator || '=';
+    // Before the visitor's scope below, which would turn it into FALSE: a write
+    // whose filter lost its value is refused, as it always was.
+    if (strict && isMissingFilterValue(value)) throw refuseUnscopedWrite(field);
 
     // A read of a customer table for a visitor: the filter on whose record it
     // is never widens the read, and names only the visitor's own (see
-    // __dataOwnerScope).
+    // __dataOwnerScope). A write is scoped the same way (__dataWriteScope).
     if (ownerScope && __dataIsOwnerColumn(ownerScope, field)) {
       var ownerClause = __dataOwnerClause(ownerScope, field, value, operand, f, filters);
       if (ownerClause !== null) {
@@ -586,7 +588,6 @@ function buildWhereClause(filters, queryParams, startIndex, options) {
       continue;
     }
 
-    if (strict && isMissingFilterValue(value)) throw refuseUnscopedWrite(field);
     if (value === undefined) continue;
     if (skipOptionalEmpty && (isSkippableFilterValue(value) || isAllSentinelFilterValue(value, f))) continue;
 
@@ -1110,7 +1111,9 @@ async function handleUpdate(client, body, req) {
   });
 
   var sql = 'UPDATE ' + tableName + ' SET ' + setClauses.join(', ');
-  var where = buildWhereClause(filters, queryParams, paramIndex, { strict: true });
+  var ownerScope = await __dataWriteScope(client, req, tableName, anonymousUserIdFallback);
+  var where = buildWhereClause(filters, queryParams, paramIndex, { strict: true, ownerScope: ownerScope });
+  where = await __dataWithOwnerCondition(client, ownerScope, filters, queryParams, where);
   sql += where.clause;
   sql += ' RETURNING *';
 
@@ -1123,9 +1126,10 @@ async function handleUpdate(client, body, req) {
   };
 }
 
-async function handleDelete(client, body) {
+async function handleDelete(client, body, req) {
   var tableName = body.tableName;
   var filters = body.filters || [];
+  var anonymousUserIdFallback = await __dataGuestFallback(client, req, body.__anonymousUserId);
 
   // Validate table name
   assertIdentifierSafe(tableName, 'table name');
@@ -1144,7 +1148,9 @@ async function handleDelete(client, body) {
 
   var queryParams = [];
   var sql = 'DELETE FROM ' + tableName;
-  var where = buildWhereClause(filters, queryParams, 1, { strict: true });
+  var ownerScope = await __dataWriteScope(client, req, tableName, anonymousUserIdFallback);
+  var where = buildWhereClause(filters, queryParams, 1, { strict: true, ownerScope: ownerScope });
+  where = await __dataWithOwnerCondition(client, ownerScope, filters, queryParams, where);
   sql += where.clause;
 
   var result = await safeQuery(client, sql, queryParams, 'delete');
@@ -1530,16 +1536,48 @@ async function __dataOwnerScope(req, tableName) {
 // nothing.
 async function __dataWithPrivateScope(client, scope, filters, queryParams, where) {
   if (!scope || PRIVATE_RECORD_TABLES.indexOf(scope.table) === -1) return where;
+  return __dataWithOwnerCondition(client, scope, filters, queryParams, where);
+}
+
+// The owner condition itself, for a read of a private record table and for
+// every write a visitor's segment makes (__dataWriteScope).
+async function __dataWithOwnerCondition(client, scope, filters, queryParams, where) {
+  if (!scope) return where;
   if (__dataReadIsBoundToVisitor(scope, filters)) return where;
-  // A read one of whose conditions is already FALSE finds nothing as it is.
+  // A statement one of whose conditions is already FALSE finds nothing as it is.
   if (/(?:^ WHERE | AND )FALSE(?: AND |$)/.test(where.clause || '')) return where;
-  var condition = scope.signedIn
-    ? await __dataPrivateOwnerCondition(client, scope, scope.table, queryParams, 0)
+  // A guest's write may still reach the rows filed under its own guest id.
+  var owner = scope.signedIn
+    ? scope
+    : scope.guestId
+      ? Object.assign({}, scope, { sessionId: scope.guestId, sessionEmail: '' })
+      : null;
+  var condition = owner
+    ? await __dataPrivateOwnerCondition(client, owner, scope.table, queryParams, 0)
     : 'FALSE';
   return {
     clause: (where.clause ? where.clause + ' AND ' : ' WHERE ') + condition,
     paramIndex: queryParams.length + 1,
   };
+}
+
+// An UPDATE or DELETE a visitor's segment makes reaches only the visitor's own
+// rows, as its reads do: the same scope (__dataOwnerScope), and the owner
+// condition whenever its filters do not already bind it to the visitor. Staff,
+// a server job, a table no customer owns and a customer table whose rows name
+// no owner (a booking unit's capacity counter) are written as before. A guest
+// keeps its rows filed under its own guest id (\`guestId\`, checked by
+// __dataGuestFallback) or named by its own guest key.
+async function __dataWriteScope(client, req, tableName, guestId) {
+  var scope = await __dataOwnerScope(req, tableName);
+  if (!scope) return null;
+  if (PRIVATE_RECORD_TABLES.indexOf(scope.table) === -1) {
+    var types = await getColumnTypes(client, tableName);
+    var namesOwner = Object.keys(types).some(function(name) { return __dataIsOwnerColumn(scope, name); });
+    if (!namesOwner) return null;
+  }
+  if (!scope.signedIn && guestId) scope.guestId = String(guestId);
+  return scope;
 }
 
 // The session's own rows of \`table\`, by the owner columns it has (read from
@@ -1615,7 +1653,11 @@ function __dataFilterOperator(operand, value) {
 // owner filter whose value is the session's own; for a guest a guest-key filter.
 function __dataReadIsBoundToVisitor(scope, filters) {
   if (!Array.isArray(filters)) return false;
-  if (!scope.signedIn) return __dataNamesGuestKey(filters);
+  if (!scope.signedIn) {
+    if (__dataNamesGuestKey(filters)) return true;
+    // Only a guest's write carries its own guest id (__dataWriteScope).
+    if (!scope.guestId) return false;
+  }
   for (var i = 0; i < filters.length; i++) {
     var f = filters[i] || {};
     var field = f.source || f.field;
@@ -1650,8 +1692,10 @@ function __dataOwnerClause(scope, field, value, operand, filter, filters) {
     // A guest never names whose record to read: only a read bound to the
     // guest's own browser key (a guest-key filter with a value) may carry one.
     if (!scope.signedIn) {
-      if (!__dataNamesGuestKey(filters)) return 'FALSE';
-      continue;
+      if (__dataNamesGuestKey(filters)) continue;
+      // A guest's write may name its own guest id (__dataWriteScope).
+      if (scope.guestId && !isEmailColumn && text === scope.guestId) continue;
+      return 'FALSE';
     }
     var own = isEmailColumn ? scope.sessionEmail : scope.sessionId;
     if (!own || (isEmailColumn ? text.toLowerCase() !== own : text !== own)) {
@@ -1701,9 +1745,9 @@ function assertNoSystemCatalogRead(operation, body) {
 }
 
 // A browser's view of a readable table: the rows the storefront publishes,
-// never a hidden column. null for a server-side call, which reads it whole —
-// and in an app without a secret, where a server call (the scheduled-post
-// publisher, a blog workflow) cannot be told apart from a browser.
+// never a hidden column. null for a server-side call, which reads it whole.
+// An app without its secret cannot tell its server calls from a browser's, so
+// there every caller gets the browser's view.
 function __dataRowPolicy(req, tableName) {
   if (!__taBrowserIsReadOnly(req)) return null;
   var table = __dataPublicTable(tableName);
@@ -1741,7 +1785,16 @@ function __dataWithoutHidden(policy, rows) {
   });
 }
 
+// Without NEXTAUTH_SECRET the app cannot tell its own server calls from a
+// browser's, so it refuses them all a write: said once, so that a copy run
+// without its .env shows why.
+var __dataMissingSecretLogged = false;
+
 function __forbidBrowserOperation(what) {
+  if (!process.env.NEXTAUTH_SECRET && !__dataMissingSecretLogged) {
+    __dataMissingSecretLogged = true;
+    console.error('[data-api] NEXTAUTH_SECRET is not set: every write and raw query is refused. Set it as in the .env this app was generated with.');
+  }
   var err = new Error('Forbidden: ' + what + ' is only available to server-side workflow nodes');
   err.status = 403;
   throw err;
@@ -1979,7 +2032,7 @@ ${withAutomations ? '  kickDueAutomations(req);\n' : ''}
         result = await handleUpdate(client, body, req);
         break;
       case 'delete':
-        result = await handleDelete(client, body);
+        result = await handleDelete(client, body, req);
         break;
       case 'raw-query':
         // req is forwarded so the low-stock auto-fire can derive

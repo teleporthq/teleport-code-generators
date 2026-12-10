@@ -2,15 +2,76 @@ import {
   ChunkType,
   ComponentPlugin,
   ComponentPluginFactory,
+  ComponentUIDL,
   FileType,
+  GeneratorOptions,
   TeleportError,
 } from '@teleporthq/teleport-types'
 import { StringUtils, GenericUtils, TableAccess } from '@teleporthq/teleport-shared'
 import { RouteUtils } from '@teleporthq/teleport-plugin-common'
-import { generateInitialPropsAST } from './utils'
+import { generateInitialPropsAST, LocalizedRoute, LOCALIZED_ROUTE_CODE } from './utils'
 
 interface StaticPropsPluginConfig {
   componentChunkName?: string
+}
+
+/** The only identifiers the data layer quotes as columns (teleport-plugin-next-data-source `localized-columns.ts`). */
+const SQL_IDENTIFIER_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/
+
+/**
+ * The page's `LocalizedRoute`, or null: a details page of a site in several
+ * languages, read by its route parameter from a TeleportHQ database table that
+ * keeps a per-language copy of that column (`es_slug` beside `slug`, named as
+ * the editor's `getI18nColumnName` names it). Only the TeleportHQ read route
+ * matches an address in every language (`localized-columns.ts`), and only an
+ * ISR page reads its row in the visitor's language; any other page is left as
+ * it was.
+ */
+const resolveLocalizedRoute = (
+  uidl: ComponentUIDL,
+  options: GeneratorOptions,
+  resourceParams: Record<string, { content?: unknown }> | undefined
+): LocalizedRoute | null => {
+  const param = uidl.outputOptions?.dynamicRouteAttribute
+  const main = options.internationalization?.main?.locale
+  if (options.skipI18n || !param || !main || !SQL_IDENTIFIER_PATTERN.test(param)) {
+    return null
+  }
+  const { folderPath = [], fileName = '' } = uidl.outputOptions || {}
+  const segments = [...folderPath, fileName].filter((segment) => segment && segment !== 'index')
+  const own = segments.filter((segment) => segment === `[${param}]`)
+  if (own.length !== 1 || segments.some((segment) => /^\[\[|^\[\.\.\./.test(segment))) {
+    return null
+  }
+  // The page looks its row up by the parameter (`"source":"slug"` … `params['slug']`).
+  const filters = uidl.outputOptions?.initialPropsData?.resource?.params?.filters?.content
+  if (
+    typeof filters !== 'string' ||
+    !filters.includes(`"source":"${param}"`) ||
+    !new RegExp(`params(\\?\\.)?\\[['"]${param}['"]\\]`).test(filters)
+  ) {
+    return null
+  }
+  const dataSourceId = resourceParams?.dataSourceId?.content
+  const tableName = resourceParams?.tableName?.content
+  const sourceType = resourceParams?.dataSourceType?.content
+  if (
+    sourceType !== 'teleport' ||
+    typeof dataSourceId !== 'string' ||
+    typeof tableName !== 'string'
+  ) {
+    return null
+  }
+  const config = options.dataSources?.[dataSourceId]?.config as
+    | { selectedTables?: Record<string, { columns?: Array<{ name?: unknown }> }> }
+    | undefined
+  const columns = new Set(
+    (config?.selectedTables?.[tableName]?.columns || []).map((column) => column?.name)
+  )
+  const translated = Object.keys(options.internationalization?.languages || {}).some(
+    (locale) => locale !== main && columns.has(`${locale}_${param}`)
+  )
+  return translated ? { param, segments } : null
 }
 
 const {
@@ -64,6 +125,7 @@ export const createStaticPropsPlugin: ComponentPluginFactory<StaticPropsPluginCo
     // it — unless only the store's trusted readers can open the page.
     const readsAsVisitor = !pageDataReadsAsStore(uidl, options.auth)
     let entityReadable = true
+    let localizedRoute: LocalizedRoute | null = null
 
     if (isLocalResource) {
       const usedResource = resources.items?.[resource.id]
@@ -90,6 +152,12 @@ export const createStaticPropsPlugin: ComponentPluginFactory<StaticPropsPluginCo
         GUARDED_SOURCE_TYPES.indexOf(String(sourceType)) !== -1 &&
         TableAccess.pageDataReadsNoRowOf(tableName)
       )
+      // A page that writes its row reads it as stored (no locale): its
+      // address cannot be judged in the visitor's language.
+      localizedRoute =
+        isDynamicRoute(uidl) && !useServerSideProps
+          ? resolveLocalizedRoute(uidl, options, usedResource.params)
+          : null
 
       dependencies[resourceImportName] = {
         type: 'local',
@@ -115,7 +183,8 @@ export const createStaticPropsPlugin: ComponentPluginFactory<StaticPropsPluginCo
       // A resource the project generated forwards it to the data-source module;
       // another package's function takes its own arguments.
       () => (isLocalResource ? pageDataReadArguments(uidl, options.auth) : []),
-      entityReadable
+      entityReadable,
+      entityReadable ? localizedRoute : null
     )
 
     // NOTE: the chunk is always registered under the 'getStaticProps' name
@@ -138,6 +207,16 @@ export const createStaticPropsPlugin: ComponentPluginFactory<StaticPropsPluginCo
       linkAfter: [componentChunkName],
       meta: useServerSideProps ? { useServerSideProps: true } : undefined,
     })
+
+    if (localizedRoute && entityReadable) {
+      chunks.push({
+        name: 'localized-route',
+        type: ChunkType.STRING,
+        fileType: FileType.JS,
+        content: LOCALIZED_ROUTE_CODE,
+        linkAfter: [componentChunkName],
+      })
+    }
 
     return structure
   }

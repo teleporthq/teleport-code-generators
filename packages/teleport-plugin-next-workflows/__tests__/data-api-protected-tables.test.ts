@@ -41,7 +41,7 @@ type RouteRunner = (
 
 function bootRoute(
   secret: string | undefined,
-  options: { authUsersTableName?: string; rows?: any[] } = {}
+  options: { authUsersTableName?: string; rows?: any[]; errors?: string[] } = {}
 ): RouteRunner {
   const code = generateDataAPIRoute(options)
   const queries: string[] = []
@@ -84,7 +84,11 @@ function bootRoute(
     moduleObj,
     moduleObj.exports,
     { env: { NEXTAUTH_SECRET: secret, TELEPORT_DB_CONNECTION_STRING: 'postgresql://x' } },
-    { error: () => undefined, warn: () => undefined, log: () => undefined }
+    {
+      error: (message: unknown) => options.errors?.push(String(message)),
+      warn: () => undefined,
+      log: () => undefined,
+    }
   )
   const handler = moduleObj.exports
   return async (operation, body, headers = {}) => {
@@ -356,22 +360,34 @@ describe('data API — money tables are server-only', () => {
     ).toBe(200)
   })
 
-  it('keeps the old scan for an app with no secret to tell its own calls apart', async () => {
-    // No authentication, hence no store: nothing identifies a server call, so
-    // writes and raw statements stay open and only the money tables are held back.
-    const open = bootRoute(undefined)
+  it('fails closed in an app with no secret to tell its own calls apart', async () => {
+    // Without the secret nothing identifies a server call, so every caller is
+    // treated as a browser: no write and no raw statement, the money tables
+    // held back as before, and a browser-readable table still read.
+    const errors: string[] = []
+    const closed = bootRoute(undefined, { errors })
     expect(
-      (await open('create', { tableName: 'teleport_posts', columnMappings: { status: 'draft' } }))
-        .status
-    ).toBe(200)
-    expect(
-      (await open('raw-query', { query: 'SELECT 1 FROM teleport_products', params: [] })).status
-    ).toBe(200)
-    expect(
-      (await open('raw-query', { query: 'SELECT code FROM teleport_gift_cards', params: [] }))
+      (await closed('create', { tableName: 'teleport_posts', columnMappings: { status: 'draft' } }))
         .status
     ).toBe(403)
-    expect((await open('select', { tableName: 'teleport_orders' })).status).toBe(403)
+    expect(
+      (await closed('raw-query', { query: 'SELECT 1 FROM teleport_products', params: [] })).status
+    ).toBe(403)
+    expect(
+      (await closed('raw-query', { query: 'SELECT code FROM teleport_gift_cards', params: [] }))
+        .status
+    ).toBe(403)
+    expect((await closed('select', { tableName: 'teleport_orders' })).status).toBe(403)
+    expect((await closed('select', { tableName: 'teleport_products' })).status).toBe(200)
+    // Said once in the server log, so a copy run without its .env shows why.
+    expect(errors.filter((line) => /NEXTAUTH_SECRET is not set/.test(line))).toHaveLength(1)
+    // An app with its secret says nothing of the kind.
+    const withSecretErrors: string[] = []
+    await bootRoute(SECRET, { errors: withSecretErrors })('create', {
+      tableName: 'teleport_posts',
+      columnMappings: { status: 'draft' },
+    })
+    expect(withSecretErrors.filter((line) => /NEXTAUTH_SECRET/.test(line))).toEqual([])
   })
 
   it('refuses a raw query that mentions the ledger, quoted or schema-qualified', async () => {

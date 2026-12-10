@@ -13,6 +13,7 @@ import { escapeHtmlTextJs, escapeHtmlValueJs } from './nodes/email/html-escape-c
 import { generateProtectionBypassHeaderStatements } from './self-call-headers'
 import { generateCredentialColumnsCode } from './credential-columns-code'
 import { generateCredentialResultsCode } from './credential-results'
+import { AuthorCodeShadow } from '@teleporthq/teleport-shared'
 
 export interface SharedRuntimeUtilsOptions {
   /**
@@ -847,6 +848,10 @@ function authoredExpressionParts(authored) {
   return null;
 }
 
+// The compiled expression reads \`process\`, \`globalThis\` and \`global\` from
+// this shadow (teleport-shared author-code-shadow.ts): no platform secret.
+${AuthorCodeShadow.generateAuthorCodeShadowSource()}
+
 var __compiledExpressions = new Map();
 
 function compileExpression(parts, argNames) {
@@ -868,13 +873,14 @@ function compileExpression(parts, argNames) {
   }
   var names = argNames.slice();
   for (var c = 0; c < chips.length; c++) names.push('__tqv' + c);
+  var shadow = __tqAuthorShadow(names);
   var key = names.join(',') + '\\n' + text;
   if (!__compiledExpressions.has(key)) {
     var fn = null;
-    try { fn = Function.apply(null, names.concat(['return (' + text + ')'])); } catch (e) { fn = null; }
+    try { fn = Function.apply(null, names.concat(shadow.names, ['return (' + text + ')'])); } catch (e) { fn = null; }
     __compiledExpressions.set(key, fn);
   }
-  return { fn: __compiledExpressions.get(key), chips: chips };
+  return { fn: __compiledExpressions.get(key), chips: chips, shadow: shadow.values };
 }
 
 // The truth of a value read as data: a string reads as the word or number it
@@ -927,7 +933,7 @@ function runExpression(authored, resolved, argNames, args, context) {
     var value = chipValue(chip.ref, context);
     values.push(chip.quoted ? (value === null || value === undefined ? '' : String(value)) : value);
   }
-  try { return !!compiled.fn.apply(null, values); }
+  try { return !!compiled.fn.apply(null, values.concat(compiled.shadow)); }
   catch (e) { return false; }
 }
 

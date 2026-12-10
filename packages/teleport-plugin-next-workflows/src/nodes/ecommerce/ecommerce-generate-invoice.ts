@@ -78,22 +78,24 @@ async function ecommerce_generate_invoice(config: any, context: any) {
     }
 
     const data = await response.json()
+    // The invoice's link without its query: a signed link's key opens the
+    // invoice, and a log line never carries it.
     console.info(
       '[invoice-node] /api/invoices/generate OK invoiceId=' +
         (data.invoiceId || '(missing)') +
         ' number=' +
         (data.invoiceNumber || '(missing)') +
         ' pdfUrl=' +
-        (data.pdfUrl || '(missing)') +
-        ' storageUrl=' +
-        (data.storageUrl || '(empty)')
+        (String(data.pdfUrl || '').split('?')[0] || '(missing)') +
+        ' signedLink=' +
+        (data.storageUrl ? 'yes' : 'no')
     )
     return {
       invoiceId: data.invoiceId || data.id || '',
       invoiceNumber: data.invoiceNumber || '',
       pdfUrl: data.pdfUrl || '',
-      // Persistent runtime-storage URL — empty when the storage worker is not
-      // configured for the project. Downstream nodes (e.g. the payment
+      // The invoice's signed link, which opens it without a sign-in — empty
+      // when the site has no app secret. Downstream nodes (e.g. the payment
       // webhook) should gate on a non-empty value before writing it onto the
       // order record.
       storageUrl: data.storageUrl || '',

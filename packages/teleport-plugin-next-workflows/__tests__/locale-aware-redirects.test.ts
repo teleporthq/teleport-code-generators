@@ -132,6 +132,37 @@ describe('client handlers keep the language of the run', () => {
     }
   })
 
+  it('never returns to a path the browser reads as another site, however the callback spells it', async () => {
+    ;(globalThis as any).fetch = okJson({ user: { id: 'u-1' } })
+    const signIn = async (nodeType: string, callbackUrl: string, locale: string) => {
+      browser.location = {
+        href: '',
+        origin: 'https://shop.example',
+        search: '?callbackUrl=' + encodeURIComponent(callbackUrl),
+      }
+      await loadHandler(nodeType)({ email: 'a@b.c', password: 'secret' }, { __locale: locale })
+      return browser.location.href
+    }
+
+    for (const nodeType of ['account-login', 'account-signup']) {
+      // Each resolves on this site to the path "//evil.example/…", which a
+      // browser loads as https://evil.example/….
+      for (const hostile of [
+        '/.//evil.example/phish',
+        '/..//evil.example/phish',
+        '/./\\evil.example/phish',
+        'https://shop.example//evil.example/phish',
+        'https://shop.example/.//evil.example',
+      ]) {
+        expect(await signIn(nodeType, hostile, 'en')).toBe('/')
+        expect(await signIn(nodeType, hostile, 'es')).toBe('/es')
+      }
+      // A same-site path with a dot segment or an encoded slash stays on the site.
+      expect(await signIn(nodeType, '/./orders', 'en')).toBe('/orders')
+      expect(await signIn(nodeType, '/%2F/orders', 'en')).toBe('/%2F/orders')
+    }
+  })
+
   it('account-logout lands on the home page of the language signed out from', async () => {
     const handler: HandlerFn = loadHandler('account-logout')
     await handler({}, { __locale: 'es' })

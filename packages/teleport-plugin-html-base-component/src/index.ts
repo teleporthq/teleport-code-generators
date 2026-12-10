@@ -10,6 +10,7 @@ import {
 } from '@teleporthq/teleport-types'
 import { HASTBuilders, HASTUtils } from '@teleporthq/teleport-plugin-common'
 import { DEFAULT_COMPONENT_CHUNK_NAME } from './constants'
+export { ESCAPES_ATTRIBUTE_VALUES } from './constants'
 import { generateHtmlSyntax } from './node-handlers'
 import { createStateScope, markStateScope } from './state-bindings'
 import { StringUtils, UIDLUtils } from '@teleporthq/teleport-shared'

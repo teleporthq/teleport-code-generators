@@ -321,10 +321,11 @@ describe('per-table read routes — money and customer tables are read only by t
     expect(plain.queries.join('\n')).toMatch(/LIMIT 12/)
   })
 
-  it('keeps scanning a raw statement in an app with no secret to tell callers apart', async () => {
-    // No authentication, hence no store and no admin: the old scan still
-    // stands between a raw statement and any protected table.
-    const open = bootTableRoute('teleport_products', ADMIN_ROLES, { appSecret: null })
+  it('refuses a browser every raw statement in an app with no secret, as it does with one', async () => {
+    // Without the secret nothing tells the app's own calls apart, so every
+    // caller is treated as a browser: no raw statement reaches the database,
+    // whatever it names or however it spells it.
+    const closed = bootTableRoute('teleport_products', ADMIN_ROLES, { appSecret: null })
     for (const rawQuery of [
       'SELECT code FROM teleport_gift_cards',
       'SELECT * FROM "teleport_vouchers"',
@@ -352,29 +353,17 @@ describe('per-table read routes — money and customer tables are read only by t
       'SELECT code AS a$b$, balance FROM teleport_gift_cards AS g$b$',
       "SELECT CASE WHEN true THEN 'a' ELSE'\\' END, code FROM teleport_vouchers -- '",
       "SELECT histogram_bounds::text FROM pg_stats WHERE tablename = 'teleport_vouchers'",
-    ]) {
-      const guest = await open({ handler: 'handler', query: { rawQuery } })
-      expect(guest.status).toBe(401)
-      expect(guest.queries).toEqual([])
-    }
-    // A readable statement that names nothing protected still passes, dollar
-    // quotes and nested comments included.
-    for (const rawQuery of [
       "SELECT 1 FROM team_members WHERE name = 'teleport_gift_cards'",
       "SELECT $$it's fine$$ /* a /* nested */ note */ FROM team_members",
-    ]) {
-      expect((await open({ handler: 'handler', query: { rawQuery } })).status).toBe(200)
-    }
-    // A statement over a table a visitor only reads narrowed (the published
-    // posts, the active products) cannot be narrowed, so it is refused whole.
-    for (const rawQuery of [
       "SELECT 1 FROM teleport_products WHERE name = 'teleport_gift_cards'",
       'SELECT title, author_email FROM teleport_blog_posts',
     ]) {
-      const refused = await open({ handler: 'handler', query: { rawQuery } })
+      const refused = await closed({ handler: 'handler', query: { rawQuery } })
       expect(refused.status).toBe(403)
       expect(refused.queries).toEqual([])
     }
+    // The ordinary read of the table is unchanged.
+    expect((await closed({ handler: 'handler' })).status).toBe(200)
   })
 
   it('leaves every other read exactly as it was', async () => {

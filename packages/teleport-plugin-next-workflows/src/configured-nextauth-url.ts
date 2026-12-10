@@ -3,10 +3,12 @@
  * expression.
  *
  * The generated NextAuth route rewrites `process.env.NEXTAUTH_URL` on every
- * request (to the request's own origin, from `X-Forwarded-Host` / `Host`, when
- * the configured value is local or unset), after keeping the configured value
- * on `globalThis.__tqConfiguredNextAuthUrl` once per process (auth-generator.ts;
- * the automations bus keeps it the same way when it reads it first). Every rule
+ * request when the configured value is local or unset: on Vercel to the
+ * request's own origin, from `X-Forwarded-Host` / `Host`; anywhere else only to
+ * a loopback `Host` (a local dev server), never to another host a header
+ * names. It keeps the configured value on `globalThis.__tqConfiguredNextAuthUrl`
+ * once per process first (auth-generator.ts; the automations bus keeps it the
+ * same way when it reads it first). Every rule
  * that sends the app's credentials to "its own origin" reads this expression,
  * never the live variable: read live, a forged header on `/api/auth` would
  * become the origin those calls carry the app secret to. Without a snapshot no

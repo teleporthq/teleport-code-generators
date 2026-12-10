@@ -34,6 +34,7 @@ import {
   generatePaymentWebhookVerificationCode,
 } from './webhook-signature-verification'
 import { buildWorkflowAuthInjection } from './workflow-auth-generator'
+import { SAME_ORIGIN_GUARD_SOURCE } from './same-origin-guard'
 import { buildVisitorStepLimitGuard } from './visitor-step-limits'
 import {
   hasEmailSendingNodeType,
@@ -260,7 +261,7 @@ function __branchError(error) {
   var message = __publicRefusal(error) || __PUBLIC_ERROR;
   return id ? message + ' (' + id + ')' : message;
 }
-`
+${SAME_ORIGIN_GUARD_SOURCE}`
 
 /**
  * First thing a segment route does when its segment spends the site's money
@@ -394,6 +395,12 @@ ${generateServerCustomNodeCallCode(segment, '../../..')}${generateSessionHandler
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+  // A page of another site never runs this site's steps with the visitor's
+  // session; this deployment's own server calls name no page and pass.
+  if (!__tqIsSameOriginRequest(req)) {
+    res.status(403).json({ error: 'Forbidden' });
     return;
   }
   // Kept outside the try so the catch below can still drain any fire-and-forget
@@ -730,6 +737,12 @@ function __collectSegBranchNodes(startId, excludeId) {
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+  // A page of another site never runs this site's steps with the visitor's
+  // session; this deployment's own server calls name no page and pass.
+  if (!__tqIsSameOriginRequest(req)) {
+    res.status(403).json({ error: 'Forbidden' });
     return;
   }
 
@@ -1170,6 +1183,9 @@ function __wrapEmailHandler(nodeType, handler) {
 `
 }
 
+/** A step type that can name a function: letters, digits, `_`, `$` and `-`. */
+const PLAIN_STEP_TYPE = /^[A-Za-z_$][\w$-]*$/
+
 const generateNodeHandlersForSegment = (
   usedNodeTypes: Set<string>,
   forServer = false,
@@ -1192,6 +1208,13 @@ const generateNodeHandlersForSegment = (
           source = generator.generateHandler()
         }
       } else {
+        // An unknown step's type names its stub and its key in the handler
+        // table below: only a plain name, never text that would read as code.
+        if (!PLAIN_STEP_TYPE.test(nodeType)) {
+          throw new Error(
+            `Unknown workflow step type ${JSON.stringify(nodeType)} is not a step name`
+          )
+        }
         source = `
 async function ${nodeType.replace(/-/g, '_')}(config, context) {
   throw new Error('No implementation for node type: ${nodeType}');
@@ -1395,9 +1418,9 @@ module.exports = async function handler(req, res) {
   // work this run started before it failed.
   var __wfContext = null;
   try {
-    const triggerContext = { timestamp: Date.now(), schedule: '${
-      (workflow.trigger.config.schedule as string) || ''
-    }' };
+    const triggerContext = { timestamp: Date.now(), schedule: ${JSON.stringify(
+      String(workflow.trigger.config.schedule || '')
+    )} };
     const context = {};
     __wfContext = context;
     // Shared fire-and-forget queue (see the segment routes) — drained by the
@@ -1898,7 +1921,7 @@ const nodeHandlers = {
 ${nodeHandlersEntries}
 };
 module.exports = async function handler(req, res) {
-  if (req.method !== '${webhookConfig.httpMethod}') {
+  if (req.method !== ${JSON.stringify(String(webhookConfig.httpMethod))}) {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
@@ -2332,12 +2355,18 @@ function generateExpectedHeadersCheck(webhookConfig: UIDLWebhookConfig): string 
       `  var hdr_${key.replace(/[^a-z0-9]/g, '_')} = req.headers[${JSON.stringify(key)}];`
     )
     checks.push(`  if (!hdr_${key.replace(/[^a-z0-9]/g, '_')}) {`)
-    checks.push(`    res.status(400).json({ error: 'Missing required header: ${h.key}' });`)
+    checks.push(
+      `    res.status(400).json({ error: ${JSON.stringify(`Missing required header: ${h.key}`)} });`
+    )
     checks.push(`    return;`)
     checks.push(`  }`)
     if (h.value) {
       checks.push(`  if (hdr_${key.replace(/[^a-z0-9]/g, '_')} !== ${JSON.stringify(h.value)}) {`)
-      checks.push(`    res.status(400).json({ error: 'Invalid header value for: ${h.key}' });`)
+      checks.push(
+        `    res.status(400).json({ error: ${JSON.stringify(
+          `Invalid header value for: ${h.key}`
+        )} });`
+      )
       checks.push(`    return;`)
       checks.push(`  }`)
     }

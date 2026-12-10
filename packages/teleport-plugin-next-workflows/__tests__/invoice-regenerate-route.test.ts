@@ -34,6 +34,9 @@ const SETTINGS = {
 
 type Row = Record<string, unknown>
 
+// The route with its signed key: `<expiry seconds>.<base64url HMAC-SHA256>`.
+const SIGNED_LINK = /^\/api\/invoices\/inv-1\/pdf\?access=[0-9]+\.[A-Za-z0-9_-]{43}$/
+
 const ORDER: Row = {
   id: 'order-1',
   order_number: 'ORD-7',
@@ -350,31 +353,37 @@ describe('/api/invoices/[id]/regenerate', () => {
     expect(result.links).toHaveLength(0)
   })
 
-  it('replaces the stored PDF: saves the new copy and deletes the old one', async () => {
+  it('replaces the stored PDF: saves the new copy and keeps the old one, which sent emails may link', async () => {
     const result = await run({ uploadOk: true })
-    expect(result.updates).toEqual([
-      { id: 'inv-1', fields: { pdf_url: 'https://cdn.test/INV-0004.pdf' } },
-      { id: 'inv-1', fields: { pdf_storage_key: 'new-file' } },
-    ])
-    expect(result.storageCalls).toContainEqual({
-      url: 'https://storage.test/project/proj/files/old-file',
-      method: 'DELETE',
-    })
+    // The copy is private: the invoice and its order keep the store's own
+    // route — the order with its signed key — never a storage address.
+    expect(result.updates).toEqual([{ id: 'inv-1', fields: { pdf_storage_key: 'new-file' } }])
+    expect(result.storageCalls.filter((call) => call.method === 'DELETE')).toEqual([])
     expect(result.links).toEqual([
-      ['order-1', 'inv-1', 'INV-0004', 'https://cdn.test/INV-0004.pdf'],
+      ['order-1', 'inv-1', 'INV-0004', expect.stringMatching(SIGNED_LINK)],
     ])
-    expect(result.payload.pdfUrl).toBe('https://cdn.test/INV-0004.pdf')
+    expect(result.payload.pdfUrl).toBe('/api/invoices/inv-1/pdf')
   })
 
-  it('falls back to the database copy when the upload fails, and still drops the old file', async () => {
+  it('falls back to the database copy when the upload fails, and keeps the old file', async () => {
     const result = await run({ uploadOk: false })
     expect(result.status).toBe(200)
     expect(result.updates).toEqual([{ id: 'inv-1', fields: { pdf_storage_key: null } }])
-    expect(result.storageCalls).toContainEqual({
-      url: 'https://storage.test/project/proj/files/old-file',
-      method: 'DELETE',
-    })
-    expect(result.links).toEqual([['order-1', 'inv-1', 'INV-0004', '/api/invoices/inv-1/pdf']])
+    expect(result.storageCalls.filter((call) => call.method === 'DELETE')).toEqual([])
+    expect(result.links).toEqual([
+      ['order-1', 'inv-1', 'INV-0004', expect.stringMatching(SIGNED_LINK)],
+    ])
+  })
+
+  it('links the order to the plain route while the app secret is still a placeholder', async () => {
+    const saved = process.env.NEXTAUTH_SECRET
+    process.env.NEXTAUTH_SECRET = 'teleporthq.secrets.NEXTAUTH_SECRET'
+    try {
+      const result = await run({ uploadOk: true })
+      expect(result.links).toEqual([['order-1', 'inv-1', 'INV-0004', '/api/invoices/inv-1/pdf']])
+    } finally {
+      process.env.NEXTAUTH_SECRET = saved
+    }
   })
 
   it('keeps the old copy the order still links to when the order cannot be updated', async () => {
@@ -396,7 +405,7 @@ describe('/api/invoices/[id]/regenerate', () => {
 })
 
 describe('/api/invoices/generate — remembers where its PDF is stored', () => {
-  it('records the storage file id, so a later regeneration can delete that copy', async () => {
+  it('records the storage file id of its latest PDF', async () => {
     const updates: Array<{ id: string; fields: Row }> = []
     const dataAccess = {
       getOrderWithItems: async () => ({ order: ORDER, items: ORDER_ITEMS }),
@@ -455,10 +464,8 @@ describe('/api/invoices/generate — remembers where its PDF is stored', () => {
 
     expect(payload).toMatchObject({ success: true, invoiceNumber: 'INV-0009' })
     const invoiceId = String(payload.invoiceId)
-    expect(updates).toEqual([
-      { id: invoiceId, fields: { pdf_url: 'https://cdn.test/INV-0009.pdf' } },
-      { id: invoiceId, fields: { pdf_storage_key: 'file-9' } },
-    ])
+    // The copy is private: its address is never saved, only its file id.
+    expect(updates).toEqual([{ id: invoiceId, fields: { pdf_storage_key: 'file-9' } }])
   })
 })
 

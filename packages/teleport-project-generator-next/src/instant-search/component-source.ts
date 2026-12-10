@@ -86,6 +86,9 @@ function isTypingTarget(target) {
 
 const ${INSTANT_SEARCH_COMPONENT_NAME} = () => {
   const router = useRouter()
+  // The page's language, for the search started from it: the rows and the addresses in that language.
+  const locale = useRef(null)
+  locale.current = (router && router.locale) || null
   // Every search is a newer request: an answer still on its way for older words is dropped.
   const request = useRef(0)
   // The search waiting for the visitor to pause.
@@ -114,7 +117,8 @@ const ${INSTANT_SEARCH_COMPONENT_NAME} = () => {
             '&section=' +
             encodeURIComponent(section) +
             '&limit=' +
-            SETTINGS.limit
+            SETTINGS.limit +
+            (locale.current ? '&locale=' + encodeURIComponent(locale.current) : '')
         )
           .then((response) => (response.ok ? response.json() : null))
           .catch(() => null)

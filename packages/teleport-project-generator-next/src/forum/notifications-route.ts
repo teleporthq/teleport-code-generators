@@ -1,5 +1,8 @@
 import { SessionCookieResolver } from '@teleporthq/teleport-shared'
-import { securityRuntimeSpecifier } from '@teleporthq/teleport-plugin-next-workflows'
+import {
+  SAME_ORIGIN_GUARD_SOURCE,
+  securityRuntimeSpecifier,
+} from '@teleporthq/teleport-plugin-next-workflows'
 import { toJsLiteral } from '../pwa/source-literals'
 import { FORUM_PAGE_DATA_MODULE_NAME, FORUM_PAGE_DATA_MODULE_PATH } from './page-data-source'
 import { FORUM_ROUTE_ROOT } from './replies-route'
@@ -8,23 +11,12 @@ export const FORUM_NOTIFICATIONS_ROUTE = '/api/plugins/forum/notifications'
 
 /**
  * `isSameOrigin(req)`: a write the forum's routes take only from the site's
- * own pages (the browser's `Sec-Fetch-Site`, else the `Origin` against the host).
+ * own pages. It is the one check every route that acts on the visitor's
+ * session cookie runs (teleport-plugin-next-workflows `same-origin-guard.ts`):
+ * a sibling site on the shared hosting domain gets the cookie sent along too.
  */
-export const FORUM_SAME_ORIGIN_SOURCE = `function isSameOrigin(req) {
-  var site = req.headers['sec-fetch-site'];
-  if (site) {
-    return site === 'same-origin';
-  }
-  var origin = req.headers.origin;
-  if (!origin) {
-    return true;
-  }
-  try {
-    return new URL(origin).host === req.headers.host;
-  } catch (error) {
-    return false;
-  }
-}`
+export const FORUM_SAME_ORIGIN_SOURCE = `${SAME_ORIGIN_GUARD_SOURCE}
+var isSameOrigin = __tqIsSameOriginRequest;`
 const DATA_MODULE_IMPORT = `${FORUM_ROUTE_ROOT}/${FORUM_PAGE_DATA_MODULE_PATH.join(
   '/'
 )}/${FORUM_PAGE_DATA_MODULE_NAME}`

@@ -26,6 +26,8 @@ export interface DeleteRouteSetup {
   options?: AccountDeleteRouteOptions
   /** Further modules the route may require, by the name it requires them with. */
   modules?: Record<string, unknown>
+  /** More request headers (the page's Origin, Sec-Fetch-Site). */
+  headers?: Record<string, string>
 }
 
 // bcryptjs is not installed in this repository; this stand-in keeps bcrypt's
@@ -131,7 +133,7 @@ export const runAccountDeleteRoute = async (setup: DeleteRouteSetup): Promise<De
       method: 'POST',
       // No host: the request is local http, so the plain session cookie is the
       // one the reader accepts. getToken is stubbed and ignores its value.
-      headers: { cookie: 'next-auth.session-token=signed' },
+      headers: { cookie: 'next-auth.session-token=signed', ...(setup.headers || {}) },
       ...(setup.requestBody === undefined ? {} : { body: setup.requestBody }),
     },
     res

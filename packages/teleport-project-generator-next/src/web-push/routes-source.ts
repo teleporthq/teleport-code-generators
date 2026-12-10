@@ -2,6 +2,7 @@ import { SessionCookieResolver, WebPush } from '@teleporthq/teleport-shared'
 import {
   CONFIGURED_NEXTAUTH_URL_EXPRESSION,
   generateProtectionBypassHeaderStatements,
+  SAME_ORIGIN_GUARD_SOURCE,
   securityRuntimeSpecifier,
 } from '@teleporthq/teleport-plugin-next-workflows'
 import { toJsLiteral } from '../pwa/source-literals'
@@ -42,21 +43,8 @@ var TAKEN = 'This push subscription is saved for another browser.';
 // from one client within the window is somebody filling the table.
 var RATE_LIMIT = { scope: 'push-subscriptions', limit: 30, windowSeconds: 600 };
 
-function isSameOrigin(req) {
-  var site = req.headers['sec-fetch-site'];
-  if (site) {
-    return site === 'same-origin';
-  }
-  var origin = req.headers.origin;
-  if (!origin) {
-    return true;
-  }
-  try {
-    return new URL(origin).host === req.headers.host;
-  } catch (error) {
-    return false;
-  }
-}
+${SAME_ORIGIN_GUARD_SOURCE}
+var isSameOrigin = __tqIsSameOriginRequest;
 
 async function signedInUserId(req) {
   try {

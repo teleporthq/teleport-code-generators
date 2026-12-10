@@ -36,7 +36,10 @@ const createVueProjectGenerator = () => {
     },
     router: {
       generator: createComponentGenerator,
-      plugins: [vueRoutingPlugin, pluginCSS, importStatementsPlugin],
+      // The style plugin first, as in the React project: the project's classes
+      // are then imported before the pages, so a page element's own rule comes
+      // after a class of equal weight and wins, as it does in the editor.
+      plugins: [pluginCSS, vueRoutingPlugin, importStatementsPlugin],
       postprocessors: [prettierJS],
       path: ['src'],
       fileName: 'router',

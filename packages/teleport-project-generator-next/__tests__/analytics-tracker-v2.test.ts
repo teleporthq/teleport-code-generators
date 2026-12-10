@@ -542,13 +542,19 @@ describe('tracker v2 — owner mode draws the heatmap instead of tracking', () =
   function bootOwner(hash: string) {
     const requests: string[] = []
     const replaced: string[] = []
+    const headers: Array<Record<string, string>> = []
     // Its own sandbox: owner mode is decided from the address at boot, and
     // what it asks the server is what the test reads.
-    const tracker = bootTrackerWithFetch(hash, requests, replaced)
-    return { page: { tracker }, requests, replaced }
+    const tracker = bootTrackerWithFetch(hash, requests, replaced, headers)
+    return { page: { tracker }, requests, replaced, headers }
   }
 
-  function bootTrackerWithFetch(hash: string, requests: string[], replaced: string[]) {
+  function bootTrackerWithFetch(
+    hash: string,
+    requests: string[],
+    replaced: string[],
+    headers: Array<Record<string, string>>
+  ) {
     const body = TRACKER_SOURCE.replace(/^export\s+/gm, '').replace(/^export \{[^}]*\}\s*$/gm, '')
     const fakeWindow = {
       location: {
@@ -582,8 +588,12 @@ describe('tracker v2 — owner mode draws the heatmap instead of tracking', () =
       querySelector: (): null => null,
       querySelectorAll: (): unknown[] => [],
     }
-    const fakeFetch = (url: string): Promise<{ status: number }> => {
+    const fakeFetch = (
+      url: string,
+      init?: { headers?: Record<string, string> }
+    ): Promise<{ status: number }> => {
       requests.push(url)
+      headers.push((init && init.headers) || {})
       return Promise.resolve({ status: 202 })
     }
     return new Function(
@@ -626,7 +636,7 @@ describe('tracker v2 — owner mode draws the heatmap instead of tracking', () =
   }
 
   it('reads the token from the fragment, strips it, fetches the public map and tracks nothing', async () => {
-    const { page, requests, replaced } = bootOwner('#tq-heat=abc%2Fdef')
+    const { page, requests, replaced, headers } = bootOwner('#tq-heat=abc%2Fdef')
     page.tracker.initTeleportAnalytics({})
     await Promise.resolve()
 
@@ -636,7 +646,10 @@ describe('tracker v2 — owner mode draws the heatmap instead of tracking', () =
     expect(url.origin + url.pathname).toBe(
       'https://analytics.example.com/stats/public/heatmap/public-key'
     )
-    expect(url.searchParams.get('token')).toBe('abc/def')
+    // The token travels in a header, so no request log along the way keeps it.
+    expect(url.searchParams.has('token')).toBe(false)
+    expect(requests[0]).not.toContain('abc')
+    expect(headers[0]).toEqual({ 'x-heatmap-token': 'abc/def' })
     expect(url.searchParams.get('path')).toBe('/pricing')
     // A 600px window is a phone to the tracker.
     expect(url.searchParams.get('vc')).toBe('m')
@@ -649,13 +662,15 @@ describe('tracker v2 — owner mode draws the heatmap instead of tracking', () =
   })
 
   it('follows a client-side navigation with the same token', async () => {
-    const { page, requests } = bootOwner('#tq-heat=abc')
+    const { page, requests, headers } = bootOwner('#tq-heat=abc')
     page.tracker.initTeleportAnalytics({})
     page.tracker.trackRouteChange('/about')
     await Promise.resolve()
-    expect(
-      requests.filter((request) => request.indexOf('/stats/public/heatmap/') !== -1)
-    ).toHaveLength(2)
+    const maps = requests
+      .map((request, index) => ({ request, sent: headers[index] }))
+      .filter(({ request }) => request.indexOf('/stats/public/heatmap/') !== -1)
+    expect(maps).toHaveLength(2)
+    expect(maps.map(({ sent }) => sent['x-heatmap-token'])).toEqual(['abc', 'abc'])
   })
 
   it('does nothing without a token, and never throws on a bad answer', async () => {

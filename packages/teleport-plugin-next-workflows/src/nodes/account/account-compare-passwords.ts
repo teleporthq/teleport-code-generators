@@ -35,7 +35,8 @@ async function account_compare_passwords(config: any, context: Record<string, un
   const bcrypt = __nodeRequire('bcryptjs')
   const crypto = __nodeRequire('crypto')
 
-  // The project's own pepper (AUTH_PEPPER_SECRET) first, then the one every
+  // The project's own pepper (AUTH_PEPPER_SECRET) first, then the one a
+  // rotation replaced (AUTH_PEPPER_SECRET_PREVIOUS), then the one every
   // earlier hash used (AUTH_PEPPER) — as utils/auth/hash-password.
   const env = (globalThis as any).process.env
   const secretPepper =
@@ -43,7 +44,15 @@ async function account_compare_passwords(config: any, context: Record<string, un
     env.AUTH_PEPPER_SECRET.indexOf('teleporthq.secrets.') !== 0
       ? env.AUTH_PEPPER_SECRET
       : ''
+  const previousPepper =
+    typeof env.AUTH_PEPPER_SECRET_PREVIOUS === 'string' &&
+    env.AUTH_PEPPER_SECRET_PREVIOUS.indexOf('teleporthq.secrets.') !== 0
+      ? env.AUTH_PEPPER_SECRET_PREVIOUS
+      : ''
   const peppers = secretPepper ? [secretPepper, env.AUTH_PEPPER || ''] : [env.AUTH_PEPPER || '']
+  if (previousPepper && peppers.indexOf(previousPepper) === -1) {
+    peppers.splice(peppers.length - 1, 0, previousPepper)
+  }
   let isMatch = false
   for (let i = 0; i < peppers.length && !isMatch; i++) {
     const sha = crypto

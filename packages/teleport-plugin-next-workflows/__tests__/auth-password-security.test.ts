@@ -28,6 +28,7 @@ import { generateAccountDeleteRoute } from '../src/account-delete-route-generato
 import { generateCommonJsSessionTokenResolverCode } from '../src/session-cookie-resolver'
 import { generateDataAPIRoute } from '../src/data-api-route-generator'
 import { NextWorkflowProjectPlugin } from '../src/workflow-project-plugin'
+import { createEnvFiles } from '../../teleport-project-generator/src/file-handlers'
 import { accountRequestPasswordReset } from '../src/nodes/account/account-request-password-reset'
 import { accountResetPassword } from '../src/nodes/account/account-reset-password'
 import { accountHashPassword } from '../src/nodes/account/account-hash-password'
@@ -82,9 +83,25 @@ class FakePostgres {
   statements: string[] = []
   // The account store cannot be read (a connection refused) for lookups by id.
   failLookups = false
+  /** The users table has a session_version column. */
+  sessionVersionColumn = true
 
   query(sql: string, values: any[] = []): { rows: Row[]; rowCount?: number } {
     this.statements.push(sql)
+    if (
+      sql === 'UPDATE users SET session_version = COALESCE(session_version, 0) + 1 WHERE id = $1'
+    ) {
+      if (!this.sessionVersionColumn) {
+        throw Object.assign(new Error('column "session_version" does not exist'), {
+          code: '42703',
+        })
+      }
+      const user = this.users.find((u) => u.id === values[0])
+      if (user) {
+        user.session_version = Number(user.session_version || 0) + 1
+      }
+      return { rows: [], rowCount: user ? 1 : 0 }
+    }
     if (/^(BEGIN|COMMIT|ROLLBACK)$/.test(sql) || sql.startsWith('SELECT pg_advisory_xact_lock')) {
       return { rows: [] }
     }
@@ -914,6 +931,112 @@ describe('R19 / A8-09: the project pepper, with the old one still accepted', () 
     )
     expect(compared.isMatch).toBe(true)
   })
+
+  describe('after the deploy step rotated the pepper (AUTH_PEPPER_SECRET_PREVIOUS)', () => {
+    const BEFORE = 'pepper-before-rotation'
+    const AFTER = 'pepper-after-rotation'
+    const PASSWORD = 'Rotate#Pass1'
+    const ROTATED = { ...ENV, AUTH_PEPPER_SECRET: AFTER, AUTH_PEPPER_SECRET_PREVIOUS: BEFORE }
+    const hashModule = (env: Record<string, string>) => loadApp({ env }).load('hash')
+    // Made by the generated code itself, while BEFORE was the project's secret.
+    const madeBefore = () =>
+      hashModule({ ...ENV, AUTH_PEPPER_SECRET: BEFORE }).hashPassword(PASSWORD)
+
+    it('verifies a hash made with the previous secret and asks for a re-hash', () => {
+      const stored = madeBefore()
+      expect(stored).toBe(pepperedHash(PASSWORD, BEFORE))
+      const hash = hashModule(ROTATED)
+      expect(hash.checkPassword(PASSWORD, stored)).toEqual({ ok: true, needsRehash: true })
+      expect(hash.verifyPassword(PASSWORD, stored)).toBe(true)
+      expect(hash.checkPassword('Wrong#Pass1', stored)).toEqual({ ok: false, needsRehash: false })
+    })
+
+    it('does not verify it when the previous secret is not set', () => {
+      const stored = madeBefore()
+      for (const env of [
+        { ...ENV, AUTH_PEPPER_SECRET: AFTER },
+        { ...ENV, AUTH_PEPPER_SECRET: AFTER, AUTH_PEPPER_SECRET_PREVIOUS: '' },
+        { ...ENV, AUTH_PEPPER_SECRET: AFTER, AUTH_PEPPER_SECRET_PREVIOUS: 'another-secret' },
+      ]) {
+        expect(hashModule(env).checkPassword(PASSWORD, stored)).toEqual({
+          ok: false,
+          needsRehash: false,
+        })
+      }
+    })
+
+    it('hashes with the current secret only, and such a hash needs no re-hash', () => {
+      const hash = hashModule(ROTATED)
+      const stored = hash.hashPassword(PASSWORD)
+      expect(stored).toBe(pepperedHash(PASSWORD, AFTER))
+      expect(hash.checkPassword(PASSWORD, stored)).toEqual({ ok: true, needsRehash: false })
+    })
+
+    it('still verifies a hash on the project-id pepper', () => {
+      expect(
+        hashModule(ROTATED).checkPassword(PASSWORD, pepperedHash(PASSWORD, ENV.AUTH_PEPPER))
+      ).toEqual({ ok: true, needsRehash: true })
+    })
+
+    it('takes an unresolved placeholder for no previous secret', () => {
+      const placeholder = 'teleporthq.secrets.AUTH_PEPPER_SECRET_PREVIOUS'
+      const hash = hashModule({ ...ROTATED, AUTH_PEPPER_SECRET_PREVIOUS: placeholder })
+      expect(hash.checkPassword(PASSWORD, pepperedHash(PASSWORD, placeholder))).toEqual({
+        ok: false,
+        needsRehash: false,
+      })
+      expect(hash.checkPassword(PASSWORD, madeBefore())).toEqual({ ok: false, needsRehash: false })
+    })
+
+    it('signs the user in and moves the hash onto the current secret', async () => {
+      const result = await signInWith(ROTATED, madeBefore(), PASSWORD)
+      expect(result.error).toBeNull()
+      expect(result.user).toMatchObject({ id: VICTIM.id })
+      expect(result.db.users[0].password).toBe(pepperedHash(PASSWORD, AFTER))
+      // The next sign-in matches the current secret: nothing left to move.
+      const hash = result.app.load('hash')
+      expect(hash.checkPassword(PASSWORD, result.db.users[0].password)).toEqual({
+        ok: true,
+        needsRehash: false,
+      })
+    })
+
+    it('makes the workflow compare node accept the previous secret, and the hash node use the current one', async () => {
+      const run = (source: string, config: Row, env: Record<string, string>) =>
+        // eslint-disable-next-line no-new-func
+        new Function(
+          'require',
+          'globalThis',
+          `${source}\nreturn ${source.match(/function (\w+)/)![1]};`
+        )((id: string) => (id === 'bcryptjs' ? fakeBcrypt : nodeCrypto), {
+          process: { env },
+          Buffer,
+        })(config, {})
+      const compare = (hash: string, env: Record<string, string>) =>
+        run(accountComparePasswords.generateHandler(), { password: PASSWORD, hash }, env)
+      expect((await compare(madeBefore(), ROTATED)).isMatch).toBe(true)
+      expect((await compare(pepperedHash(PASSWORD, AFTER), ROTATED)).isMatch).toBe(true)
+      expect((await compare(pepperedHash(PASSWORD, ENV.AUTH_PEPPER), ROTATED)).isMatch).toBe(true)
+      expect((await compare(madeBefore(), { ...ENV, AUTH_PEPPER_SECRET: AFTER })).isMatch).toBe(
+        false
+      )
+      const placeholder = 'teleporthq.secrets.AUTH_PEPPER_SECRET_PREVIOUS'
+      expect(
+        (
+          await compare(pepperedHash(PASSWORD, placeholder), {
+            ...ROTATED,
+            AUTH_PEPPER_SECRET_PREVIOUS: placeholder,
+          })
+        ).isMatch
+      ).toBe(false)
+      const hashed = await run(
+        accountHashPassword.generateHandler(),
+        { password: PASSWORD },
+        ROTATED
+      )
+      expect(hashed.hash).toBe(pepperedHash(PASSWORD, AFTER))
+    })
+  })
 })
 
 describe('A3-H2: an OAuth sign-in takes a local account only with a verified email', () => {
@@ -1285,6 +1408,112 @@ describe('A3-M1 / R16: a password change ends every session, in every check', ()
   })
 })
 
+describe('a sign-out ends the session on the server, not only in the browser', () => {
+  const signedIn = async (db: FakePostgres) => {
+    const app = loadApp({ db })
+    const options = app.load('options')
+    const user = await options.providers[0].authorize(
+      { email: VICTIM.email, password: 'Right#Pass1' },
+      { headers: {} }
+    )
+    const token: Row = { email: VICTIM.email, sub: VICTIM.id }
+    await options.callbacks.jwt({ token, user })
+    return { app, options, token }
+  }
+  const victimDb = () => {
+    const db = new FakePostgres()
+    db.users.push({
+      ...VICTIM,
+      password: pepperedHash('Right#Pass1', ENV.AUTH_PEPPER_SECRET),
+      session_version: 0,
+    })
+    return db
+  }
+
+  it('a copy of the cookie taken before the sign-out no longer counts anywhere', async () => {
+    const db = victimDb()
+    const { options, token } = await signedIn(db)
+    const copy = { ...token }
+    expect(await loadApp({ db }).load('revocation').liveSessionToken(copy)).not.toBeNull()
+
+    // NextAuth hands the event the decoded cookie of the browser signing out.
+    await options.events.signOut({ token: { ...token } })
+    expect(db.users[0].session_version).toBe(1)
+
+    // Another instance (no cached verdict), and the session refresh.
+    expect(await loadApp({ db }).load('revocation').liveSessionToken(copy)).toBeNull()
+    await expect(options.callbacks.jwt({ token: copy, trigger: 'update' })).rejects.toThrow(
+      'SessionRevoked'
+    )
+    // Signing in again gives a session that counts.
+    const again = await signedIn(db)
+    expect(await again.app.load('revocation').liveSessionToken(again.token)).not.toBeNull()
+  })
+
+  it('keeps the sign-out working where the users table has no session_version', async () => {
+    const db = victimDb()
+    db.sessionVersionColumn = false
+    const { options, token } = await signedIn(db)
+    await expect(options.events.signOut({ token })).resolves.toBeUndefined()
+    expect(db.users[0]).toMatchObject({ password: expect.any(String), session_version: 0 })
+  })
+
+  it('moves nothing for a session that names no local account', async () => {
+    const db = victimDb()
+    const options = loadApp({ db }).load('options')
+    for (const token of [
+      null,
+      { email: VICTIM.email, sub: VICTIM.id },
+      { id: 'oauth:keycloak:kc-1', __oauthUnverified: true },
+    ]) {
+      db.statements.length = 0
+      await options.events.signOut({ token })
+      expect(db.statements).toEqual([])
+    }
+    expect(db.users[0].session_version).toBe(0)
+  })
+
+  it('stamps an OAuth sign-in that takes the local account from its first cookie', async () => {
+    const db = victimDb()
+    const app = loadApp({
+      db,
+      auth: {
+        ...AUTH,
+        providers: [{ id: 'google', name: 'Google', credentials: {} }],
+      } as UIDLAuthentication,
+    })
+    const options = app.load('options')
+    const token: Row = { email: VICTIM.email, sub: 'g-1' }
+    await options.callbacks.jwt({
+      token,
+      user: { id: 'g-1', email: VICTIM.email },
+      account: { provider: 'google', type: 'oauth', providerAccountId: 'g-1' },
+      profile: { email: VICTIM.email },
+    })
+    // The cookie the callback sets is already the account's, stamped.
+    expect(token).toMatchObject({ id: VICTIM.id, role: 'admin' })
+    expect(typeof token.__sessionStamp).toBe('string')
+    const copy = { ...token }
+    await options.events.signOut({ token })
+    expect(await loadApp({ db }).load('revocation').liveSessionToken(copy)).toBeNull()
+  })
+
+  it('writes the sign-out step only where the account store keeps session_version', () => {
+    expect(generateAuthOptionsFile(AUTH, null)).toContain('async signOut(message)')
+    for (const dataSourceType of ['mysql', 'mongodb', 'supabase']) {
+      const source = generateAuthOptionsFile(
+        { ...AUTH, dataSourceType } as UIDLAuthentication,
+        null
+      )
+      expect(source).not.toContain('session_version = COALESCE')
+      expect(source).not.toContain('async signOut(message)')
+    }
+    expect(generateAuthOptionsFile({ ...AUTH, passwordAuthEnabled: false }, null)).not.toContain(
+      'async signOut(message)'
+    )
+  })
+})
+
 describe('client nodes and project wiring', () => {
   it('the client nodes send only the address, or the token and password, to their routes', async () => {
     const calls: Array<{ url: string; body: Row }> = []
@@ -1313,7 +1542,7 @@ describe('client nodes and project wiring', () => {
     ])
   })
 
-  it('emits the routes, the revocation check and an empty AUTH_PEPPER_SECRET for password sign-in', async () => {
+  it('emits the routes, the revocation check and empty AUTH_PEPPER_SECRET lines for password sign-in', async () => {
     const files = new Map<string, any>()
     const structure = {
       uidl: {
@@ -1367,7 +1596,53 @@ describe('client nodes and project wiring', () => {
     expect(content('auth-session-revocation')).toContain('liveSessionToken')
     expect(content('auth-nextauth-route')).toContain('throttleCredentialsSignIn')
     expect(structure.uidl.globals.env.AUTH_PEPPER_SECRET).toBe('')
+    expect(structure.uidl.globals.env.AUTH_PEPPER_SECRET_PREVIOUS).toBe('')
     expect(structure.dependencies.resend).toBeTruthy()
+  })
+
+  // The deploy step rotates a secret only for a build whose .env declares the
+  // line the replaced one goes into, and fills it: empty here, whatever came in.
+  it.each([
+    ['a new project', undefined],
+    [
+      'a project whose env names them as secrets',
+      {
+        NEXTAUTH_SECRET: 'teleporthq.secrets.NEXTAUTH_SECRET',
+        NEXTAUTH_SECRET_PREVIOUS: 'teleporthq.secrets.NEXTAUTH_SECRET_PREVIOUS',
+        AUTH_PEPPER_SECRET: 'teleporthq.secrets.AUTH_PEPPER_SECRET',
+        AUTH_PEPPER_SECRET_PREVIOUS: 'teleporthq.secrets.AUTH_PEPPER_SECRET_PREVIOUS',
+      },
+    ],
+  ])('declares both previous-secret lines empty in the .env of %s', async (_label, env) => {
+    const structure = {
+      uidl: {
+        name: 'Shop',
+        globals: { settings: { title: 'Shop' }, ...(env ? { env: { ...env } } : {}) } as Row,
+        root: { name: 'Root', stateDefinitions: {}, node: { type: 'element', content: {} } },
+        authentication: AUTH,
+        dataSources: {},
+      },
+      files: new Map<string, any>(),
+      dependencies: {} as Record<string, string>,
+      devDependencies: {},
+      strategy: { pages: { options: {} } },
+    }
+    const plugin = new NextWorkflowProjectPlugin()
+    await plugin.runBefore(structure as never)
+    await plugin.runAfter(structure as never)
+    const [dotEnv, example] = createEnvFiles(structure.uidl.globals.env).map((file) =>
+      file.content.split('\n')
+    )
+    for (const lines of [dotEnv, example]) {
+      expect(lines).toContain('NEXTAUTH_SECRET_PREVIOUS=')
+      expect(lines).toContain('AUTH_PEPPER_SECRET_PREVIOUS=')
+      expect(lines).toContain('AUTH_PEPPER_SECRET=')
+    }
+    // The app secret itself keeps its random default.
+    expect(
+      dotEnv.filter((line: string) => /^NEXTAUTH_SECRET=[0-9a-f]{64}$/.test(line))
+    ).toHaveLength(1)
+    expect(dotEnv.join('\n')).not.toContain('teleporthq.secrets.')
   })
 
   it('leaves a project without password sign-in as it was', () => {

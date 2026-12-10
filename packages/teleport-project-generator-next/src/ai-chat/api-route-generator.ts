@@ -2,6 +2,7 @@ import { UIDLAIAssistantChat } from '@teleporthq/teleport-types'
 import {
   AI_SITE_CALLS_KEY,
   AI_SITE_CALLS_PER_DAY as WORKFLOW_AI_SITE_CALLS_PER_DAY,
+  SAME_ORIGIN_GUARD_SOURCE,
   securityRuntimeSpecifier,
 } from '@teleporthq/teleport-plugin-next-workflows'
 import { SessionCookieResolver } from '@teleporthq/teleport-shared'
@@ -30,6 +31,8 @@ import { collectUnknownInformationMessages } from './localized-messages'
  * - A conversation id is only ever used by its owner: a message to someone
  *   else's (or an unknown) conversation starts a new one, and reading,
  *   renaming or deleting someone else's is a 404.
+ * - A write (a message, a new, renamed or deleted conversation) is taken only
+ *   from the site's own pages; from another site it is a 403.
  */
 export const AI_CHAT_MAX_MESSAGE_CHARS = 4000
 export const AI_CHAT_MESSAGE_LIMITS: ReadonlyArray<[number, number]> = [
@@ -74,6 +77,17 @@ export interface ChatRouteOptions {
   withSessionRevocation?: boolean
 }
 
+/**
+ * A write to the visitor's chat (any method but GET / HEAD) only from one of
+ * the site's own pages: a sibling site on the shared hosting domain gets the
+ * chat's cookies sent along too. `__tqIsSameOriginRequest` is
+ * SAME_ORIGIN_GUARD_SOURCE, emitted into the same route.
+ */
+const sameOriginRefusalCode = (): string =>
+  `  if (req.method !== 'GET' && req.method !== 'HEAD' && !__tqIsSameOriginRequest(req)) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }`
+
 /** The read routes' per-visitor limit; a refusal has answered 429. */
 const readLimitCode = (): string =>
   `  if (!(await __security.rateLimitRequest(req, res, { scope: 'ai-chat-read', limit: ${AI_CHAT_READ_LIMIT[0]}, windowSeconds: ${AI_CHAT_READ_LIMIT[1]} }))) return;`
@@ -99,7 +113,10 @@ function visitorIdCode(chat: UIDLAIAssistantChat): string {
 // one-way, so knowing someone's user_id or conversation id never lets anyone
 // act as them. On https the cookie is __Host- (only this origin can set it);
 // a value these routes did not issue is replaced, never adopted. null when
-// the app has no secret to sign with: the chat then refuses.
+// the app has no secret to sign with: the chat then refuses. A cookie signed
+// with the secret the deploy step replaced (NEXTAUTH_SECRET_PREVIOUS) keeps
+// its key, so the visitor keeps their conversations, and is issued again
+// signed with the current secret.
 function __aiChatVisitorId(req, res) {
   var crypto = require('crypto');
   var secret = process.env.NEXTAUTH_SECRET;
@@ -107,9 +124,12 @@ function __aiChatVisitorId(req, res) {
     console.error('[ai-chat] NEXTAUTH_SECRET is not set: the visitor cookie cannot be signed');
     return null;
   }
-  var sign = function(value) {
-    return crypto.createHmac('sha256', secret).update('teleport-ai-chat-visitor:v1:' + value).digest('hex');
+  var signWith = function(signingSecret, value) {
+    return crypto.createHmac('sha256', signingSecret).update('teleport-ai-chat-visitor:v1:' + value).digest('hex');
   };
+  var sign = function(value) { return signWith(secret, value); };
+  var previous = process.env.NEXTAUTH_SECRET_PREVIOUS || '';
+  if (previous.indexOf('teleporthq.secrets.') === 0 || previous === secret) previous = '';
   // https the way the site's session cookie reads it: the proxy's header, the
   // socket, else any host that is not a local one.
   var headers = req.headers || {};
@@ -122,16 +142,21 @@ function __aiChatVisitorId(req, res) {
   var name = secure ? '${AI_CHAT_VISITOR_COOKIE_SECURE}' : '${AI_CHAT_VISITOR_COOKIE}';
   var raw = String((req.headers && req.headers.cookie) || '');
   var key = '';
+  var issue = false;
   var parts = raw.split(';');
   for (var i = 0; i < parts.length && !key; i++) {
     var eq = parts[i].indexOf('=');
     if (eq > 0 && parts[i].slice(0, eq).trim() === name) {
       var match = /^([0-9a-f]{32})\\.([0-9a-f]{64})$/.exec(parts[i].slice(eq + 1).trim());
       if (match && __security.safeEqual(match[2], sign(match[1]))) key = match[1];
+      else if (match && previous && __security.safeEqual(match[2], signWith(previous, match[1]))) {
+        key = match[1];
+        issue = true;
+      }
     }
   }
-  if (!key) {
-    key = crypto.randomBytes(16).toString('hex');
+  if (!key || issue) {
+    if (!key) key = crypto.randomBytes(16).toString('hex');
     var existing = res.getHeader ? res.getHeader('Set-Cookie') : undefined;
     var cookies = !existing ? [] : Array.isArray(existing) ? existing : [String(existing)];
     res.setHeader('Set-Cookie', cookies.concat([
@@ -230,6 +255,7 @@ ${securityRequire('../../..')}${sessionReaderCode(chat, '../../..', options)}
 var MAX_MESSAGE_CHARS = ${AI_CHAT_MAX_MESSAGE_CHARS};
 var AI_BUSY = ${JSON.stringify(AI_CHAT_BUSY_MESSAGE)};
 
+${SAME_ORIGIN_GUARD_SOURCE}
 // One call to the model (a rephrase, an embedding, an answer) out of the
 // site's daily AI budget, shared with the workflow AI nodes. false = spent.
 async function __aiSiteBudget() {
@@ -280,6 +306,7 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
+${sameOriginRefusalCode()}
 ${visitorLimitsCode('ai-chat-message')}
 ${authGuard}
 
@@ -564,6 +591,7 @@ export function generateConversationsRouteCode(
 var db = require('../../../../lib/ai-chat/db');
 ${securityRequire('../../../..')}${sessionReaderCode(chat, '../../../..', options)}
 ${visitorIdCode(chat)}${labelCode()}
+${SAME_ORIGIN_GUARD_SOURCE}
 // id / user_id columns are uuid — generate valid uuids, never 'conv_…' strings.
 function _newId() {
   try { return require('crypto').randomUUID(); } catch (e) {}
@@ -579,6 +607,7 @@ function generateConvId() {
 }
 
 export default async function handler(req, res) {
+${sameOriginRefusalCode()}
 ${authGuard ? authGuard.replace(/^\n/, '') + '\n' : ''}
   if (req.method === 'GET') {
 ${readLimitCode()}
@@ -656,7 +685,9 @@ export function generateConversationByIdRouteCode(
 var db = require('../../../../lib/ai-chat/db');
 ${securityRequire('../../../..')}${sessionReaderCode(chat, '../../../..', options)}
 ${ownershipCode(chat)}${labelCode()}
+${SAME_ORIGIN_GUARD_SOURCE}
 export default async function handler(req, res) {
+${sameOriginRefusalCode()}
 ${readLimitCode()}
 ${authGuard ? authGuard.replace(/^\n/, '') : ''}
   var id = req.query.id;

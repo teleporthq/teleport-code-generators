@@ -1,4 +1,7 @@
-import { generateCommonJsSessionTokenResolverCode } from '@teleporthq/teleport-plugin-next-workflows'
+import {
+  generateCommonJsSessionTokenResolverCode,
+  SAME_ORIGIN_GUARD_SOURCE,
+} from '@teleporthq/teleport-plugin-next-workflows'
 import { generateDbImport, isPostgresCartDataSource } from './ecommerce-api-routes-generator'
 
 // Re-exported from `ecommerce-api-routes-generator`, which owns the
@@ -20,7 +23,9 @@ export { isPostgresCartDataSource }
  * (the `teleport_cart_items` table has no variant column), so quantities are
  * summed per product. Every operation is wrapped so a DB failure returns HTTP
  * 200 `{ ok: false }` and NEVER throws — the UI keeps working from
- * localStorage regardless.
+ * localStorage regardless. A write (any method but GET / HEAD) from a page of
+ * another site is refused with 403: the shopper's session cookie travels with
+ * it, so it would fill, replace or retire their cart.
  *
  * Returns null for non-Postgres datasources so the caller can skip
  * registration entirely.
@@ -608,7 +613,13 @@ async function handleMarkOrdered(req, res, body) {
   }
 }
 
+${SAME_ORIGIN_GUARD_SOURCE}
 module.exports = async function handler(req, res) {
+  // A page of another site never changes the shopper's cart; this
+  // deployment's own server call (mark-ordered) names no page and passes.
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !__tqIsSameOriginRequest(req)) {
+    return res.status(403).json({ ok: false, error: 'Forbidden' })
+  }
   var op = req.query.op
   var body = {}
   try {

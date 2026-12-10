@@ -1,4 +1,8 @@
+import { AuthorCodeShadow } from '@teleporthq/teleport-shared'
 import { NodeHandlerGenerator, handlerToString } from '../types'
+
+// Emitted before the handler (see `generateHandler`).
+declare const __tqAuthorShadow: (taken: string[]) => { names: string[]; values: unknown[] }
 
 async function transform_array(config: any, context: Record<string, unknown>) {
   const operation = config.operation || 'map'
@@ -25,16 +29,27 @@ async function transform_array(config: any, context: Record<string, unknown>) {
     return config[operationField] || config.expression || 'return item'
   }
 
+  // The author's expression reads `process`, `globalThis` and `global` from
+  // the shadow emitted before this handler (teleport-shared
+  // author-code-shadow.ts), so no platform secret.
+  const compile = (params: string[], body: string): any => {
+    const shadow =
+      typeof __tqAuthorShadow === 'function'
+        ? __tqAuthorShadow(params)
+        : { names: [] as string[], values: [] as unknown[] }
+    const fn = Function.apply(null, params.concat(shadow.names, [body]))
+    return function () {
+      return fn.apply(null, Array.prototype.slice.call(arguments).concat(shadow.values))
+    }
+  }
+
   let result: any
 
   try {
     switch (operation) {
       case 'map': {
-        const mapFn = new Function(
-          'item',
-          'index',
-          'array',
-          'variables',
+        const mapFn = compile(
+          ['item', 'index', 'array', 'variables'],
           getExpression('mapExpression')
         )
         result = []
@@ -44,11 +59,8 @@ async function transform_array(config: any, context: Record<string, unknown>) {
         break
       }
       case 'filter': {
-        const filterFn = new Function(
-          'item',
-          'index',
-          'array',
-          'variables',
+        const filterFn = compile(
+          ['item', 'index', 'array', 'variables'],
           getExpression('filterExpression')
         )
         result = []
@@ -60,12 +72,8 @@ async function transform_array(config: any, context: Record<string, unknown>) {
         break
       }
       case 'reduce': {
-        const reduceFn = new Function(
-          'accumulator',
-          'item',
-          'index',
-          'array',
-          'variables',
+        const reduceFn = compile(
+          ['accumulator', 'item', 'index', 'array', 'variables'],
           getExpression('reduceExpression')
         )
         const initialValue = config.initialValue
@@ -78,11 +86,8 @@ async function transform_array(config: any, context: Record<string, unknown>) {
         break
       }
       case 'find': {
-        const findFn = new Function(
-          'item',
-          'index',
-          'array',
-          'variables',
+        const findFn = compile(
+          ['item', 'index', 'array', 'variables'],
           getExpression('findExpression')
         )
         result = undefined
@@ -95,11 +100,8 @@ async function transform_array(config: any, context: Record<string, unknown>) {
         break
       }
       case 'findIndex': {
-        const fiFn = new Function(
-          'item',
-          'index',
-          'array',
-          'variables',
+        const fiFn = compile(
+          ['item', 'index', 'array', 'variables'],
           getExpression('findExpression')
         )
         result = -1
@@ -115,7 +117,7 @@ async function transform_array(config: any, context: Record<string, unknown>) {
         result = arr.slice()
         const sortExpr = config.sortExpression || config.expression
         if (sortExpr) {
-          const sortFn = new Function('item', 'index', 'array', 'variables', sortExpr)
+          const sortFn = compile(['item', 'index', 'array', 'variables'], sortExpr)
           result.sort(function (a: any, b: any) {
             return sortFn(a, 0, arr, variables) - sortFn(b, 0, arr, variables)
           })
@@ -144,7 +146,7 @@ async function transform_array(config: any, context: Record<string, unknown>) {
         break
       case 'includes': {
         if (config.includesExpression) {
-          const includesFn = new Function('item', 'index', 'variables', config.includesExpression)
+          const includesFn = compile(['item', 'index', 'variables'], config.includesExpression)
           result = false
           for (let ii = 0; ii < arr.length; ii++) {
             if (includesFn(arr[ii], ii, variables)) {
@@ -258,6 +260,8 @@ export const transformArray: NodeHandlerGenerator = {
   nodeType: 'transform-array',
   executionEnv: 'universal',
   generateHandler(): string {
-    return handlerToString(transform_array)
+    return (
+      AuthorCodeShadow.generateAuthorCodeShadowSource() + '\n' + handlerToString(transform_array)
+    )
   },
 }

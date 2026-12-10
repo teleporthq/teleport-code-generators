@@ -37,6 +37,7 @@ import {
   generateLocalizedEmailCopyFn,
 } from './transactional-email-code'
 import { generateAccountEventRecorder, PASSWORD_RESETS_TABLE } from './auth-generator'
+import { SAME_ORIGIN_GUARD_SOURCE } from './same-origin-guard'
 
 export interface AccountDeleteRouteOptions {
   // The auth identity table (resolved by the plugin). Defaults to `users`.
@@ -361,7 +362,8 @@ function readRequestPassword(req) {
 
 // The sign-in check (utils/auth/hash-password.js checkPassword): bcrypt over
 // the SHA-256 of the password and a pepper, the project's own
-// (AUTH_PEPPER_SECRET) first, then the one every earlier hash used
+// (AUTH_PEPPER_SECRET) first, then the one a rotation replaced
+// (AUTH_PEPPER_SECRET_PREVIOUS), then the one every earlier hash used
 // (AUTH_PEPPER). An account without a stored password (a social sign-in)
 // matches no password.
 function passwordMatches(password, storedHash) {
@@ -369,9 +371,13 @@ function passwordMatches(password, storedHash) {
   var bcrypt = require('bcryptjs');
   var crypto = require('crypto');
   var secret = process.env.AUTH_PEPPER_SECRET;
+  var previous = process.env.AUTH_PEPPER_SECRET_PREVIOUS;
   var peppers = typeof secret === 'string' && secret && secret.indexOf('teleporthq.secrets.') !== 0
     ? [secret, process.env.AUTH_PEPPER || '']
     : [process.env.AUTH_PEPPER || ''];
+  if (typeof previous === 'string' && previous && previous.indexOf('teleporthq.secrets.') !== 0 && peppers.indexOf(previous) === -1) {
+    peppers.splice(peppers.length - 1, 0, previous);
+  }
   for (var i = 0; i < peppers.length; i++) {
     var prepared = crypto.createHash('sha256').update(password + peppers[i]).digest('base64');
     try {
@@ -420,9 +426,14 @@ ${
     ? generateAccountEventRecorder({ relativePrefix: '../../..', logTag: '[account-delete]' })
     : ''
 }
+${SAME_ORIGIN_GUARD_SOURCE}
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+  // A page of another site never deletes the visitor's account.
+  if (!__tqIsSameOriginRequest(req)) {
+    return res.status(403).json({ error: 'Forbidden' });
   }
 
   // Identify the user from the session — never trust a client-supplied id.

@@ -1,6 +1,7 @@
 import { generateCommonJsSessionTokenResolverCode } from './session-cookie-resolver'
 import { ROLE_OF_TOKEN_CODE } from './workflow-auth-generator'
 import { securityRuntimeSpecifier } from './security-runtime'
+import { SAME_ORIGIN_GUARD_SOURCE } from './same-origin-guard'
 
 const FILE_STORAGE_NODE_TYPES = new Set([
   'file-storage-upload',
@@ -485,9 +486,15 @@ async function visitorMayStore(req, res, parts) {
   return true;
 }
 
+${SAME_ORIGIN_GUARD_SOURCE}
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+  // A page of another site never uploads with the visitor's session.
+  if (!__tqIsSameOriginRequest(req)) {
+    refuse(res, 403, 'FORBIDDEN', 'This upload must come from this site.');
     return;
   }
 

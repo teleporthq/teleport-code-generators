@@ -227,4 +227,79 @@ describe('the security headers of a generated site', () => {
     expect(keys).not.toContain('x-frame-options')
     expect(keys).not.toContain('content-security-policy')
   })
+
+  it('lets only the site itself and the editor frame the admin panel pages', async () => {
+    // A signed-in admin cannot be led to click inside the panel framed under
+    // a decoy page. The editor's Preview page shows the preview copy of the
+    // site, admin pages included, in an iframe on the editor's own origin, so
+    // the editor stays allowed. Every other page stays embeddable: customers
+    // embed their sites.
+    const structure = await runPlugins(buildStructure(i18nUidl(), { withNextConfig: false }), [
+      new NextProjectPlugini18nConfig(),
+      new NextSecurityHeadersProjectPlugin(),
+      new NextPwaProjectPlugin(),
+    ])
+    const rules = await loadConfig(structure).headers!()
+    const editorAndSelf =
+      "frame-ancestors 'self' https://play.teleporthq.io https://cms.teleporthq.io " +
+      'https://teleport-gui-git-stage-teleport-team.vercel.app ' +
+      'https://teleport-gui-git-development-teleport-team.vercel.app ' +
+      'https://teleport-gui-git-workflows-teleport-team.vercel.app ' +
+      'https://beta-playground-beta.teleport-team.vercel.app ' +
+      'https://cms-stage-playground-cms.teleport-team.vercel.app http://localhost:3000'
+
+    for (const path of ['/admin', '/admin/orders', '/admin/product-reviews/update/12']) {
+      expect(responseHeaders(rules, path)).toEqual({
+        ...SECURITY,
+        'Content-Security-Policy': editorAndSelf,
+      })
+    }
+    for (const path of ['/', '/account', '/administrator', '/blog/admin', '/api/admin/orders']) {
+      expect(responseHeaders(rules, path)).toEqual(SECURITY)
+    }
+    // Framing is the only thing the policy limits, and no rule names a whole
+    // shared domain another customer could publish on.
+    for (const rule of rules) {
+      for (const header of rule.headers) {
+        if (header.key.toLowerCase() === 'content-security-policy') {
+          expect(rule.source).toBe('/admin/:path*')
+          expect(header.value.split(';')).toHaveLength(1)
+          expect(header.value).not.toMatch(/\*/)
+        }
+        expect(header.key.toLowerCase()).not.toBe('x-frame-options')
+      }
+    }
+  })
+
+  it('also lets the editor the copy is generated in frame the admin pages, whatever host it runs on', async () => {
+    // The generator runs inside the editor (its packer worker), whose Preview
+    // frames the copy: an editor deployment not listed keeps its Preview.
+    const adminPolicy = async (location: unknown) => {
+      const holder = globalThis as { location?: unknown }
+      holder.location = location
+      try {
+        const structure = await runPlugins(buildStructure(baseUidl(), { withNextConfig: false }), [
+          new NextSecurityHeadersProjectPlugin(),
+        ])
+        const rules = await loadConfig(structure).headers!()
+        return responseHeaders(rules, '/admin/orders')['Content-Security-Policy']
+      } finally {
+        delete holder.location
+      }
+    }
+    const listed = headersOf(SECURITY_HEADER_RULES, '/admin/:path*')!['Content-Security-Policy']
+    const review = 'https://v5-3-1-playground-prod.teleport-team.vercel.app'
+
+    expect(await adminPolicy({ origin: review })).toBe(`${listed} ${review}`)
+    // Listed already, outside a browser, or no plain origin: the list as it is.
+    for (const location of [
+      { origin: 'https://play.teleporthq.io' },
+      undefined,
+      { origin: 'null' },
+      { origin: 'file://' },
+      { origin: "https://x.example 'unsafe-inline'" },
+    ]) {
+      expect(await adminPolicy(location)).toBe(listed)
+    }
+  })
 })

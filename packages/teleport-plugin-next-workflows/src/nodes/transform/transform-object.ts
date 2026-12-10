@@ -73,6 +73,17 @@ async function transform_object(config: any, context: Record<string, unknown>) {
             current = undefined
             break
           }
+          // A field of these names that the data does not have is missing: read
+          // through, it would reach the prototypes every object shares.
+          if (
+            (pathParts[gi] === '__proto__' ||
+              pathParts[gi] === 'constructor' ||
+              pathParts[gi] === 'prototype') &&
+            !Object.prototype.hasOwnProperty.call(current, pathParts[gi])
+          ) {
+            current = undefined
+            break
+          }
           current = current[pathParts[gi]]
         }
         result = current !== undefined ? current : defaultValue
@@ -84,8 +95,18 @@ async function transform_object(config: any, context: Record<string, unknown>) {
         for (let si = 0; si < setParts.length - 1; si++) {
           if (setTarget[setParts[si]] === undefined || setTarget[setParts[si]] === null) {
             setTarget[setParts[si]] = {}
+          } else if (!Object.prototype.hasOwnProperty.call(setTarget, setParts[si])) {
+            // A value the copy only inherits is shared by every object.
+            return { result: null, error: 'Path segment not allowed: ' + setParts[si] }
           }
           setTarget = setTarget[setParts[si]]
+        }
+        // Setting a missing __proto__ would replace the prototype, not add a field.
+        if (
+          setParts[setParts.length - 1] === '__proto__' &&
+          !Object.prototype.hasOwnProperty.call(setTarget, '__proto__')
+        ) {
+          return { result: null, error: 'Path segment not allowed: __proto__' }
         }
         setTarget[setParts[setParts.length - 1]] = value
         break
@@ -93,13 +114,22 @@ async function transform_object(config: any, context: Record<string, unknown>) {
         result = JSON.parse(JSON.stringify(input))
         const delParts = path ? path.split('.') : [key]
         let delTarget = result
+        let delInData = true
         for (let di = 0; di < delParts.length - 1; di++) {
           if (delTarget[delParts[di]] === undefined) {
             break
           }
+          // A value the copy only inherits is shared by every object: the data
+          // has no such field, so there is nothing below it to delete.
+          if (!Object.prototype.hasOwnProperty.call(delTarget, delParts[di])) {
+            delInData = false
+            break
+          }
           delTarget = delTarget[delParts[di]]
         }
-        delete delTarget[delParts[delParts.length - 1]]
+        if (delInData) {
+          delete delTarget[delParts[delParts.length - 1]]
+        }
         break
       case 'has':
         const hasParts = path ? path.split('.') : [key]

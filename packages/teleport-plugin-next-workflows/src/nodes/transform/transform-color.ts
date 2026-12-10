@@ -1,4 +1,5 @@
 import { NodeHandlerGenerator, handlerToString } from '../types'
+import { withPublicFetch } from '../general/public-fetch-code'
 
 async function transform_color(config: any, context: Record<string, unknown>) {
   const operation = config.operation || 'convert'
@@ -269,7 +270,8 @@ async function transform_color(config: any, context: Record<string, unknown>) {
           }
           inputBuffer = (globalThis as any).Buffer.from(b64Data, 'base64')
         } else {
-          const imgResponse = await fetch(imageUrl)
+          // Only a public address: the URL may come from the visitor.
+          const imgResponse = await __tqPublicFetch(imageUrl)
           if (!imgResponse.ok) {
             return { result: null, error: 'Failed to fetch image: HTTP ' + imgResponse.status }
           }
@@ -357,6 +359,6 @@ export const transformColor: NodeHandlerGenerator = {
     sharp: '^0.33.0',
   },
   generateHandler(): string {
-    return handlerToString(transform_color)
+    return withPublicFetch(handlerToString(transform_color))
   },
 }

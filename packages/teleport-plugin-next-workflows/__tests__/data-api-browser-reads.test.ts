@@ -1,5 +1,9 @@
 /* tslint:disable:function-constructor */
 import { TableAccess } from '@teleporthq/teleport-shared'
+// The table guard every data route inlines comes from the shared package: read
+// from its source, so this spec checks the guard as it is written, not the
+// last build of it.
+jest.mock('@teleporthq/teleport-shared', () => jest.requireActual('../../teleport-shared/src'))
 import { BROWSER_READABLE_TABLES, generateDataAPIRoute } from '../src/data-api-route-generator'
 import { isSecurityRuntimeSpecifier, loadSecurityRuntime } from './_helpers/load-security-runtime'
 
@@ -246,11 +250,44 @@ describe('data API — no caller but the server reads a system catalog', () => {
     for (const tableName of ['information_schema.tables', 'pg_stats', 'pg_catalog.pg_user']) {
       expect((await run('select', { tableName })).status).toBe(403)
     }
-    // Its ordinary reads and statements are untouched.
-    expect((await run('select', { tableName: 'team_members' })).status).toBe(200)
+  })
+})
+
+describe('data API — an app running without its secret fails closed', () => {
+  it('lets no caller from the network write or send a statement, and still serves the storefront', async () => {
+    const run = bootRoute(undefined)
+    for (const [operation, body] of [
+      ['create', { tableName: 'team_members', columnMappings: { name: 'x' } }],
+      [
+        'update',
+        {
+          tableName: 'team_members',
+          filters: [{ field: 'id', value: '1' }],
+          columnMappings: { name: 'x' },
+        },
+      ],
+      ['delete', { tableName: 'team_members', filters: [{ field: 'id', value: '1' }] }],
+      ['raw-query', { query: 'SELECT id FROM team_members', params: [] }],
+      ['raw-query', { query: 'DELETE FROM team_members', params: [] }],
+      ['select', { tableName: 'team_members' }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      const result = await run(operation, body)
+      expect(result.status).toBe(403)
+      expect(result.queries).toEqual([])
+    }
+    // An empty or guessed secret is no secret.
     expect(
-      (await run('raw-query', { query: 'SELECT id FROM team_members', params: [] })).status
-    ).toBe(200)
+      (
+        await run(
+          'delete',
+          { tableName: 'team_members', filters: [{ field: 'id', value: '1' }] },
+          { 'x-internal-data-secret': '' }
+        )
+      ).status
+    ).toBe(403)
+    for (const tableName of BROWSER_READABLE_TABLES) {
+      expect((await run('select', { tableName })).status).toBe(200)
+    }
   })
 })
 
@@ -309,11 +346,12 @@ describe('data API — unpublished rows and private columns', () => {
     expect(result.body.rows[0].author_email).toBe('writer@store.test')
   })
 
-  it('leaves an app without a secret alone, where its server calls look like a browser', async () => {
+  it('narrows every caller the same way in an app without a secret, which cannot tell its server calls apart', async () => {
     const run = bootRoute(undefined, { rows: POSTS })
     const result = await run('select', { tableName: 'teleport_blog_posts' })
     expect(result.status).toBe(200)
-    expect(result.queries[0]).not.toContain('published')
+    expect(result.queries[0]).toContain("(status = 'published')")
+    expect(result.body.rows).toEqual([{ id: 'p1', title: 'Live', status: 'published' }])
   })
 })
 
