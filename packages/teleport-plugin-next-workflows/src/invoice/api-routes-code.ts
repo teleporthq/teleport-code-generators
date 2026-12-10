@@ -1,7 +1,7 @@
 import { UIDLInvoiceSettings } from '@teleporthq/teleport-types'
 import { generateCommonJsSessionTokenResolverCode } from '../session-cookie-resolver'
 import { ROLE_OF_TOKEN_CODE } from '../workflow-auth-generator'
-import { SAME_ORIGIN_GUARD_SOURCE } from '../same-origin-guard'
+import { SAME_ORIGIN_REQUEST_FUNCTION, SAME_ORIGIN_REQUEST_SOURCE } from '../same-origin-request'
 import { INVOICE_LINK_SIGNATURE_CODE } from './invoice-assembly-code'
 
 /**
@@ -136,7 +136,6 @@ var INVOICE_PREFIX = ${JSON.stringify(prefix)};
 var UNFINISHED_INVOICE_STALE_SECONDS = 900;
 
 ${invoiceCallerCode('../../..', options.withSessionRevocation !== false)}
-${SAME_ORIGIN_GUARD_SOURCE}
 ${emailEnabled ? RECORD_INVOICE_EMAIL_CODE : ''}
 
 // ---------------------------------------------------------------------------
@@ -237,6 +236,7 @@ async function hydrateOrderWhenSettled(orderId) {
   }
 }
 
+${SAME_ORIGIN_REQUEST_SOURCE}
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
@@ -244,7 +244,7 @@ module.exports = async function handler(req, res) {
   }
   // A page of another site never issues an invoice with an admin's session;
   // this deployment's own server calls name no page and pass.
-  if (!__tqIsSameOriginRequest(req)) {
+  if (!${SAME_ORIGIN_REQUEST_FUNCTION}(req)) {
     res.status(403).json({ success: false, error: 'Forbidden' });
     return;
   }
@@ -610,7 +610,6 @@ ${generateCommonJsSessionTokenResolverCode('../../../..', {
   withRevocation: options.withSessionRevocation !== false,
 })}
 ${ROLE_OF_TOKEN_CODE}
-${SAME_ORIGIN_GUARD_SOURCE}
 var REGENERATE_ALLOWED_ROLES = ${JSON.stringify(REGENERATE_INVOICE_ROLES)};
 
 var MESSAGES = {
@@ -693,6 +692,7 @@ async function findInvoice(invoiceId) {
   }
 }
 ${emailEnabled ? generateFirstInvoiceEmailCode() : ''}
+${SAME_ORIGIN_REQUEST_SOURCE}
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -700,7 +700,7 @@ module.exports = async function handler(req, res) {
     return;
   }
   // A page of another site never rebuilds an invoice with an admin's session.
-  if (!__tqIsSameOriginRequest(req)) {
+  if (!${SAME_ORIGIN_REQUEST_FUNCTION}(req)) {
     res.status(403).json({ success: false, error: 'Forbidden' });
     return;
   }

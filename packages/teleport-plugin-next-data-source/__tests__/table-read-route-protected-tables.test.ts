@@ -366,6 +366,105 @@ describe('per-table read routes — money and customer tables are read only by t
     expect((await closed({ handler: 'handler' })).status).toBe(200)
   })
 
+  it('refuses a browser every raw statement in an app deployed without its secret', async () => {
+    // Every app with server routes is generated with a secret. Deployed
+    // without it, no caller can prove it is the app's own server, so the route
+    // serves structured reads and its own in-process calls only.
+    const unkeyed = bootTableRoute('teleport_products', ADMIN_ROLES, { appSecret: null })
+    for (const rawQuery of [
+      "SELECT 1 FROM team_members WHERE name = 'teleport_gift_cards'",
+      'SELECT code FROM teleport_gift_cards',
+      'DO $$BEGIN PERFORM 1; END$$',
+    ]) {
+      for (const headers of [
+        {},
+        { 'x-internal-data-secret': '' },
+        { 'x-internal-data-secret': 'x' },
+      ]) {
+        const result = await unkeyed({ handler: 'handler', query: { rawQuery }, headers })
+        expect(result.status).toBe(403)
+        expect(result.queries).toEqual([])
+      }
+    }
+    expect((await unkeyed({ handler: 'handler' })).status).toBe(200)
+    await expect(unkeyed.serverCall('fetchData')).resolves.toEqual([])
+  })
+
+  it('runs a server raw statement only as a read, inside a read-only transaction', async () => {
+    const read = await products({
+      handler: 'handler',
+      headers: internal,
+      query: { rawQuery: 'SELECT id FROM teleport_products' },
+    })
+    expect(read.status).toBe(200)
+    expect(read.queries).toEqual([
+      'BEGIN READ ONLY',
+      'SELECT id FROM teleport_products',
+      'ROLLBACK',
+    ])
+
+    for (const rawQuery of [
+      "DO $$BEGIN EXECUTE 'SELECT 1'; END$$",
+      '/* SELECT */ DO $$BEGIN NULL; END$$',
+      "do E'\\x'",
+      'CALL refresh_totals()',
+      'EXPLAIN ANALYZE SELECT 1',
+      "SELECT 'unterminated",
+    ]) {
+      const refused = await products({ handler: 'handler', headers: internal, query: { rawQuery } })
+      expect(refused.status).toBe(500)
+      expect(refused.queries).toEqual([])
+    }
+  })
+
+  it("keeps scanning the statements of the server's restricted SQL node", async () => {
+    // The AI data-query node presents the secret but runs SQL it did not
+    // write: trusted with raw SQL, never with a protected table.
+    const restricted = { ...internal, 'x-tq-restricted-sql': '1' }
+    const open = (params: { handler: 'handler'; query: Record<string, string> }) =>
+      products({ ...params, headers: restricted })
+    for (const rawQuery of [
+      'SELECT code FROM teleport_gift_cards',
+      'SELECT * FROM "teleport_vouchers"',
+      'WITH c AS (SELECT id FROM public.teleport_voucher_redemptions) SELECT * FROM c',
+      "SELECT 1 /* teleport_products */ FROM Teleport_Gift_Card_Transactions -- 'x'",
+      // The rendered gift-card email carries the full code.
+      'SELECT body_html FROM teleport_sent_emails',
+      // ⛔ A dollar-quoted body holding a lone apostrophe used to open a
+      // "literal" that swallowed the rest of the statement, table name
+      // included — Postgres runs it happily.
+      "SELECT $$it's$$, code FROM teleport_gift_cards",
+      "SELECT $tag$don't$tag$ AS a, balance FROM teleport_gift_cards",
+      // An escape string, and an unterminated literal (unreadable ⇒ refused).
+      "SELECT E'\\'' AS a, code FROM teleport_gift_cards",
+      "SELECT 'unterminated, code FROM teleport_products",
+      // Spellings a name scan cannot see: a Unicode-escaped identifier (\\005f
+      // is the underscore), and functions that run SQL text or dump tables.
+      'SELECT code FROM U&"teleport\\005fgift_cards"',
+      "SELECT query_to_xml('select code from teleport_gift_cards', true, false, '')",
+      "SELECT database_to_xml(true, false, '')",
+      // Quote and comment markers inside a quoted identifier, `$` and `E`
+      // inside an identifier, and the planner statistics.
+      'SELECT code AS "x\'", balance FROM teleport_gift_cards -- \'',
+      'SELECT 1 AS "--", code, balance FROM teleport_gift_cards',
+      'SELECT code AS a$b$, balance FROM teleport_gift_cards AS g$b$',
+      "SELECT CASE WHEN true THEN 'a' ELSE'\\' END, code FROM teleport_vouchers -- '",
+      "SELECT histogram_bounds::text FROM pg_stats WHERE tablename = 'teleport_vouchers'",
+    ]) {
+      const guest = await open({ handler: 'handler', query: { rawQuery } })
+      expect(guest.status).toBe(401)
+      expect(guest.queries).toEqual([])
+    }
+    // A readable statement that names nothing protected still passes, dollar
+    // quotes and nested comments included.
+    for (const rawQuery of [
+      "SELECT 1 FROM team_members WHERE name = 'teleport_gift_cards'",
+      "SELECT $$it's fine$$ /* a /* nested */ note */ FROM team_members",
+    ]) {
+      expect((await open({ handler: 'handler', query: { rawQuery } })).status).toBe(200)
+    }
+  })
+
   it('leaves every other read exactly as it was', async () => {
     expect((await products({ handler: 'handler' })).status).toBe(200)
     expect((await products({ handler: 'getCount' })).status).toBe(200)

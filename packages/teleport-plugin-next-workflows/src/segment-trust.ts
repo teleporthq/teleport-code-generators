@@ -3,6 +3,7 @@ import { isFireAndForgetSegment } from './await-result'
 import { WorkflowSegment } from './types'
 import { collectMessageTrust, MessageTrust } from './nodes/email/message-trust'
 import { isOutboundMessageNodeType } from './nodes/general/visitor-request'
+import { asksForSealedResult } from './sealed-results'
 
 /**
  * What a server segment route may believe about the context a request hands
@@ -24,6 +25,15 @@ import { isOutboundMessageNodeType } from './nodes/general/visitor-request'
  * - `previousFrom`: when the segment right before this one runs on the
  *   server, the node whose result the caller must hand on as
  *   `__previousNodeResult` (the runtime sets it from that node's signed result).
+ * - `upstreamNodeIds`: the steps that run before this segment, in the order
+ *   the graph runs them: its trigger, then every node of the earlier segments.
+ *   They are the only step results a request reaching this route can hold, and
+ *   custom JavaScript reads them in this order (`params`), whatever order a
+ *   request sends them in.
+ * - `sealedNodeIds`: the server steps of the graph whose result travels sealed
+ *   (`sealResultOnServer`, see sealed-results.ts), and every map loop whose
+ *   results are such a step's results. The route seals those it runs and
+ *   opens the others. Absent when the graph seals nothing.
  *
  * What a signature binds (see the server runtime): the workflow (`workflowId`),
  * the segment that produced the result (`signedBy`, and `segmentId` for this
@@ -44,6 +54,8 @@ import { isOutboundMessageNodeType } from './nodes/general/visitor-request'
 export interface SegmentGraph {
   /** The workflow (or custom node) the graph belongs to. */
   id?: string
+  /** A workflow's trigger, whose result every run starts from (a custom node has none). */
+  triggerNodeId?: string
   nodes: UIDLWorkflowNode[]
   edges: UIDLWorkflowEdge[]
   /** Every segment of the graph, in the order the runtime executes them. */
@@ -67,9 +79,11 @@ export interface SegmentTrust {
   branchGates: SegmentBranchGate[]
   loopBodies: Record<string, string[]>
   previousFrom: { nodeId: string; fireAndForget: boolean } | null
+  upstreamNodeIds: string[]
   workflowId: string
   segmentId: string
   opensRun: boolean
+  sealedNodeIds?: string[]
   session?: SegmentSessionNeeds
   /**
    * Only for a segment with an email/SMS node: the graph's node results the
@@ -263,6 +277,17 @@ const collectLoopBody = (loopId: string, edges: UIDLWorkflowEdge[]): string[] =>
   return Array.from(body)
 }
 
+// Segments are cut from the graph's run order and a loop shares its body's
+// segment, so the earlier segments, in order, are exactly the steps that ran.
+const collectUpstreamNodeIds = (segment: WorkflowSegment, graph: SegmentGraph): string[] => {
+  const index = graph.segments.findIndex((s) => s.id === segment.id)
+  const earlier = index > 0 ? graph.segments.slice(0, index) : []
+  return earlier.reduce<string[]>(
+    (ids, s) => ids.concat(s.nodes.map((n) => n.id)),
+    graph.triggerNodeId ? [graph.triggerNodeId] : []
+  )
+}
+
 const branchKey = (edge: UIDLWorkflowEdge, kind: 'if' | 'switch'): string | null => {
   if (kind === 'if') {
     return edge.sourceHandle === 'true' || edge.sourceHandle === 'false' ? edge.sourceHandle : null
@@ -281,6 +306,55 @@ const lastNodeByStep = (segment: WorkflowSegment): UIDLWorkflowNode | undefined 
     .slice()
     .sort((a, b) => (a.stepNumber || 0) - (b.stepNumber || 0))
     .pop()
+
+// A map loop replies the result of its last body step for every pass, as the
+// route runs it (runServerLoop: the body in step order, an inner loop's own
+// body left to that loop).
+const lastLoopBodyNodeId = (
+  loopId: string,
+  graph: SegmentGraph,
+  loopBodies: Record<string, string[]>
+): string | undefined => {
+  const body = new Set(loopBodies[loopId] || [])
+  const innerBodies = new Set<string>()
+  body.forEach((id) => (loopBodies[id] || []).forEach((inner) => innerBodies.add(inner)))
+  const last = graph.nodes
+    .filter((n) => body.has(n.id) && !innerBodies.has(n.id))
+    .sort((a, b) => (a.stepNumber || 0) - (b.stepNumber || 0))
+    .pop()
+  return last && last.id
+}
+
+const collectSealedNodeIds = (
+  graph: SegmentGraph,
+  serverNodeIds: Set<string>,
+  loopBodies: Record<string, string[]>
+): string[] => {
+  const sealed = new Set(
+    graph.nodes.filter((n) => serverNodeIds.has(n.id) && asksForSealedResult(n)).map((n) => n.id)
+  )
+  const mapLoops = graph.nodes.filter(
+    (n) =>
+      n.type === 'general-loop' &&
+      serverNodeIds.has(n.id) &&
+      (n.config as { loopType?: unknown } | undefined)?.loopType === 'map'
+  )
+  let grew = sealed.size > 0
+  while (grew) {
+    grew = false
+    for (const loop of mapLoops) {
+      if (sealed.has(loop.id)) {
+        continue
+      }
+      const last = lastLoopBodyNodeId(loop.id, graph, loopBodies)
+      if (last && sealed.has(last)) {
+        sealed.add(loop.id)
+        grew = true
+      }
+    }
+  }
+  return graph.nodes.map((n) => n.id).filter((id) => sealed.has(id))
+}
 
 export const buildSegmentTrust = (segment: WorkflowSegment, graph: SegmentGraph): SegmentTrust => {
   const inSegment = new Set(segment.nodes.map((n) => n.id))
@@ -349,6 +423,7 @@ export const buildSegmentTrust = (segment: WorkflowSegment, graph: SegmentGraph)
 
   const firstServer = graph.segments.find((s) => s.env === 'server')
   const session = buildSessionNeeds(segment, graph)
+  const sealedNodeIds = collectSealedNodeIds(graph, serverNodeIds, loopBodies)
 
   return {
     signedNodeIds,
@@ -356,9 +431,11 @@ export const buildSegmentTrust = (segment: WorkflowSegment, graph: SegmentGraph)
     branchGates,
     loopBodies,
     previousFrom,
+    upstreamNodeIds: collectUpstreamNodeIds(segment, graph),
     workflowId: graphIdOf(graph),
     segmentId: segment.id,
     opensRun: !firstServer || firstServer.id === segment.id,
+    ...(sealedNodeIds.length > 0 ? { sealedNodeIds } : {}),
     ...(session ? { session } : {}),
     ...(segment.nodes.some((n) => isOutboundMessageNodeType(n.type))
       ? {

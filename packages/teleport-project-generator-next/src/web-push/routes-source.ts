@@ -1,8 +1,7 @@
-import { SessionCookieResolver, WebPush } from '@teleporthq/teleport-shared'
+import { SameOriginRequest, SessionCookieResolver, WebPush } from '@teleporthq/teleport-shared'
 import {
   CONFIGURED_NEXTAUTH_URL_EXPRESSION,
   generateProtectionBypassHeaderStatements,
-  SAME_ORIGIN_GUARD_SOURCE,
   securityRuntimeSpecifier,
 } from '@teleporthq/teleport-plugin-next-workflows'
 import { toJsLiteral } from '../pwa/source-literals'
@@ -43,9 +42,7 @@ var TAKEN = 'This push subscription is saved for another browser.';
 // from one client within the window is somebody filling the table.
 var RATE_LIMIT = { scope: 'push-subscriptions', limit: 30, windowSeconds: 600 };
 
-${SAME_ORIGIN_GUARD_SOURCE}
-var isSameOrigin = __tqIsSameOriginRequest;
-
+${SameOriginRequest.SAME_ORIGIN_REQUEST_SOURCE}
 async function signedInUserId(req) {
   try {
     var token = await __tqSessionToken(req);
@@ -61,7 +58,7 @@ export default async function handler(req, res) {
     res.setHeader('Allow', 'POST, DELETE');
     return res.status(405).json({ error: 'Method not allowed' });
   }
-  if (!isSameOrigin(req)) {
+  if (!${SameOriginRequest.SAME_ORIGIN_REQUEST_FUNCTION}(req)) {
     return res.status(403).json({ error: 'Forbidden' });
   }
   // Answers the 429 itself (with Retry-After) past the limit.

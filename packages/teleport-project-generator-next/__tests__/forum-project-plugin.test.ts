@@ -554,6 +554,35 @@ describe('NextForumProjectPlugin', () => {
     expect(plain.content).not.toMatch(/\bmessages\b/)
   })
 
+  it('keeps loading only the translations the page reads', () => {
+    const rewrite = {
+      kind: 'topic' as const,
+      column: 'slug',
+      exposeAs: 'topic',
+      rootPrefix: '../../../',
+      dataModulePath: 'utils/forum-page-data',
+      pageArrivalPath: 'utils/page-arrival',
+    }
+    // What the locale fetcher leaves in a generated project's page.
+    const loader = `const messages = await Promise.all([import('/locales/' + context.locale + '.json'), import('/page-translation-keys/forum/t/[slug].json')]).then(([translations, pageKeys]) => Object.fromEntries(pageKeys.default.filter((key) => key in translations.default).map((key) => [key, translations.default[key]])))`
+    const localizedPage = TOPIC_PAGE.replace(
+      'const { params = {} } = context',
+      `${loader}\n  const { params = {} } = context`
+    ).replace(
+      'return { props: { ...context?.params,',
+      'return { props: { messages, ...context?.params,'
+    )
+    const localized = rewriteForumPage(localizedPage, rewrite)!
+    expect(() => parses(localized.content)).not.toThrow()
+    const body = localized.content.slice(
+      localized.content.indexOf('export async function getServerSideProps')
+    )
+    expect(body).toContain("import('/page-translation-keys/forum/t/[slug].json')")
+    expect(body.match(/const messages =/g)).toHaveLength(1)
+    expect(body).toMatch(/props: \{\s*\.\.\.params,\s*messages,/)
+    expect(body.indexOf('page-translation-keys')).toBeGreaterThan(body.indexOf('notFound: true'))
+  })
+
   it('keeps what the module seeded: no copy of the record over a seeded state on mount', () => {
     // What the workflows plugin adds to a details page: the record copied into its first object state.
     const recordCopy = (statements: string[]): string =>

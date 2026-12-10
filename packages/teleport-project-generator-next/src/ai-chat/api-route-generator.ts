@@ -2,10 +2,9 @@ import { UIDLAIAssistantChat } from '@teleporthq/teleport-types'
 import {
   AI_SITE_CALLS_KEY,
   AI_SITE_CALLS_PER_DAY as WORKFLOW_AI_SITE_CALLS_PER_DAY,
-  SAME_ORIGIN_GUARD_SOURCE,
   securityRuntimeSpecifier,
 } from '@teleporthq/teleport-plugin-next-workflows'
-import { SessionCookieResolver } from '@teleporthq/teleport-shared'
+import { SameOriginRequest, SessionCookieResolver } from '@teleporthq/teleport-shared'
 import { collectUnknownInformationMessages } from './localized-messages'
 
 /**
@@ -31,8 +30,9 @@ import { collectUnknownInformationMessages } from './localized-messages'
  * - A conversation id is only ever used by its owner: a message to someone
  *   else's (or an unknown) conversation starts a new one, and reading,
  *   renaming or deleting someone else's is a 404.
- * - A write (a message, a new, renamed or deleted conversation) is taken only
- *   from the site's own pages; from another site it is a 403.
+ * - Sending a message and starting, renaming or deleting a conversation
+ *   answer only the site's own pages and its server (`SameOriginRequest`);
+ *   any other page gets 403 before anything is counted, read or stored.
  */
 export const AI_CHAT_MAX_MESSAGE_CHARS = 4000
 export const AI_CHAT_MESSAGE_LIMITS: ReadonlyArray<[number, number]> = [
@@ -78,13 +78,14 @@ export interface ChatRouteOptions {
 }
 
 /**
- * A write to the visitor's chat (any method but GET / HEAD) only from one of
- * the site's own pages: a sibling site on the shared hosting domain gets the
- * chat's cookies sent along too. `__tqIsSameOriginRequest` is
- * SAME_ORIGIN_GUARD_SOURCE, emitted into the same route.
+ * Another page's request answers 403: a sibling site on the shared hosting
+ * domain gets the chat's cookies sent along too. With `changesOnly`, a `GET`
+ * (a read) is let through.
  */
-const sameOriginRefusalCode = (): string =>
-  `  if (req.method !== 'GET' && req.method !== 'HEAD' && !__tqIsSameOriginRequest(req)) {
+const sameOriginGuardCode = (changesOnly: boolean): string =>
+  `  if (${changesOnly ? "req.method !== 'GET' && " : ''}!${
+    SameOriginRequest.SAME_ORIGIN_REQUEST_FUNCTION
+  }(req)) {
     return res.status(403).json({ error: 'Forbidden' });
   }`
 
@@ -255,7 +256,6 @@ ${securityRequire('../../..')}${sessionReaderCode(chat, '../../..', options)}
 var MAX_MESSAGE_CHARS = ${AI_CHAT_MAX_MESSAGE_CHARS};
 var AI_BUSY = ${JSON.stringify(AI_CHAT_BUSY_MESSAGE)};
 
-${SAME_ORIGIN_GUARD_SOURCE}
 // One call to the model (a rephrase, an embedding, an answer) out of the
 // site's daily AI budget, shared with the workflow AI nodes. false = spent.
 async function __aiSiteBudget() {
@@ -302,11 +302,12 @@ function parseEmbedding(raw) {
   return null;
 }
 
+${SameOriginRequest.SAME_ORIGIN_REQUEST_SOURCE}
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
-${sameOriginRefusalCode()}
+${sameOriginGuardCode(false)}
 ${visitorLimitsCode('ai-chat-message')}
 ${authGuard}
 
@@ -591,7 +592,6 @@ export function generateConversationsRouteCode(
 var db = require('../../../../lib/ai-chat/db');
 ${securityRequire('../../../..')}${sessionReaderCode(chat, '../../../..', options)}
 ${visitorIdCode(chat)}${labelCode()}
-${SAME_ORIGIN_GUARD_SOURCE}
 // id / user_id columns are uuid — generate valid uuids, never 'conv_…' strings.
 function _newId() {
   try { return require('crypto').randomUUID(); } catch (e) {}
@@ -606,8 +606,9 @@ function generateConvId() {
   return _newId();
 }
 
+${SameOriginRequest.SAME_ORIGIN_REQUEST_SOURCE}
 export default async function handler(req, res) {
-${sameOriginRefusalCode()}
+${sameOriginGuardCode(true)}
 ${authGuard ? authGuard.replace(/^\n/, '') + '\n' : ''}
   if (req.method === 'GET') {
 ${readLimitCode()}
@@ -685,9 +686,9 @@ export function generateConversationByIdRouteCode(
 var db = require('../../../../lib/ai-chat/db');
 ${securityRequire('../../../..')}${sessionReaderCode(chat, '../../../..', options)}
 ${ownershipCode(chat)}${labelCode()}
-${SAME_ORIGIN_GUARD_SOURCE}
+${SameOriginRequest.SAME_ORIGIN_REQUEST_SOURCE}
 export default async function handler(req, res) {
-${sameOriginRefusalCode()}
+${sameOriginGuardCode(true)}
 ${readLimitCode()}
 ${authGuard ? authGuard.replace(/^\n/, '') : ''}
   var id = req.query.id;

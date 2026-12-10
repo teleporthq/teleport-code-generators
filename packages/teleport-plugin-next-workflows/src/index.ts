@@ -18,6 +18,8 @@ export {
 } from './public-step-guards'
 export type { PublicStepRefusal, CustomNodeStepReach } from './public-step-guards'
 export { describeRefusedSend } from './nodes/email/outbound-message-guard'
+// The step config key that makes a server step's result travel sealed.
+export { SEAL_RESULT_ON_SERVER_KEY } from './sealed-results'
 export { collectSegmentStateKeys, ALL_STATE_KEYS } from './segment-context-needs'
 export type { SegmentStateKeys } from './segment-context-needs'
 export { collectSecrets } from './secret-collector'
@@ -114,9 +116,6 @@ export { generateWebhookFiles } from './webhook-generator'
 // builder, and NEXTAUTH_URL as the deployment configured it.
 export { generateProtectionBypassHeaderStatements } from './self-call-headers'
 export { CONFIGURED_NEXTAUTH_URL_EXPRESSION } from './configured-nextauth-url'
-// The one check a route that acts on the visitor's session cookie runs first:
-// the request came from one of this site's own pages.
-export { SAME_ORIGIN_GUARD_SOURCE } from './same-origin-guard'
 export {
   declarePaymentCredentialEnv,
   ensurePaymentDriversModule,

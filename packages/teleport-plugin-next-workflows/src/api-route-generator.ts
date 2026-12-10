@@ -34,7 +34,6 @@ import {
   generatePaymentWebhookVerificationCode,
 } from './webhook-signature-verification'
 import { buildWorkflowAuthInjection } from './workflow-auth-generator'
-import { SAME_ORIGIN_GUARD_SOURCE } from './same-origin-guard'
 import { buildVisitorStepLimitGuard } from './visitor-step-limits'
 import {
   hasEmailSendingNodeType,
@@ -56,6 +55,7 @@ import {
   WEBHOOK_DELIVERY_RETRY_AFTER_SECONDS,
 } from './webhook-delivery-lease/webhook-delivery-lease-scope'
 import { generateCronRequestVerificationCode } from './cron-request-verification'
+import { SAME_ORIGIN_REQUEST_FUNCTION, SAME_ORIGIN_REQUEST_SOURCE } from './same-origin-request'
 
 // Workflow/segment names, cron schedules, and webhook paths are free-form
 // UIDL data — never guaranteed not to contain `*/`. Every generated route
@@ -261,7 +261,7 @@ function __branchError(error) {
   var message = __publicRefusal(error) || __PUBLIC_ERROR;
   return id ? message + ' (' + id + ')' : message;
 }
-${SAME_ORIGIN_GUARD_SOURCE}`
+`
 
 /**
  * First thing a segment route does when its segment spends the site's money
@@ -386,6 +386,7 @@ ${generateCartPricingPreamble(usedNodeTypes, '../../..')}${generateSentEmailLogP
     '../../..'
   )}${generatePaymentDriversPreamble(usesPaymentDriverNode(usedNodeTypes), '../../..')}
 ${SEGMENT_SECURITY_PREAMBLE}
+${SAME_ORIGIN_REQUEST_SOURCE}
 const SEGMENT_CONFIG = ${segmentConfig};
 ${auth.policyConst}
 const nodeHandlers = {
@@ -399,7 +400,7 @@ module.exports = async function handler(req, res) {
   }
   // A page of another site never runs this site's steps with the visitor's
   // session; this deployment's own server calls name no page and pass.
-  if (!__tqIsSameOriginRequest(req)) {
+  if (!${SAME_ORIGIN_REQUEST_FUNCTION}(req)) {
     res.status(403).json({ error: 'Forbidden' });
     return;
   }
@@ -695,6 +696,7 @@ ${generateCartPricingPreamble(usedNodeTypes, '../../..')}${generateSentEmailLogP
     '../../..'
   )}${generatePaymentDriversPreamble(usesPaymentDriverNode(usedNodeTypes), '../../..')}
 ${SEGMENT_SECURITY_PREAMBLE}
+${SAME_ORIGIN_REQUEST_SOURCE}
 const SEGMENT_CONFIG = ${segmentConfig};
 ${auth.policyConst}
 const nodeHandlers = {
@@ -707,12 +709,14 @@ function __isStreamingAI(node, config) {
   return config && config.streaming && __streamingAITypes.indexOf(node.type) >= 0;
 }
 
-// One node's result to the browser — never one kept on the server nor a
-// credential (the closing reply carries that one sealed), and a data node's
-// rows without the users table's credentials (see segmentReply).
+// One node's result to the browser — never one kept on the server, a
+// credential nor one sealed for its run (the closing reply carries those
+// sealed), and a data node's rows without the users table's credentials (see
+// segmentReply).
 const __credentialResultIds = utils.credentialResultNodeIds(SEGMENT_CONFIG);
+const __sealedResultIds = utils.sealedResultNodeIds(SEGMENT_CONFIG);
 function __streamNodeResult(res, nodeId, result) {
-  if (__credentialResultIds[nodeId]) return;
+  if (__credentialResultIds[nodeId] || __sealedResultIds[nodeId]) return;
   const kept = SEGMENT_CONFIG.nodes.find(function(nd) { return nd.id === nodeId; });
   if (kept && kept.config && kept.config.keepResultOnServer === true && !utils.isBranchingNodeType(kept.type)) return;
   res.write('data: ' + JSON.stringify({ type: 'node-result', nodeId: nodeId, result: utils.scrubSecretNames(SEGMENT_CONFIG, utils.withoutCredentialColumns(kept, result)) }) + '\\n\\n');
@@ -741,7 +745,7 @@ module.exports = async function handler(req, res) {
   }
   // A page of another site never runs this site's steps with the visitor's
   // session; this deployment's own server calls name no page and pass.
-  if (!__tqIsSameOriginRequest(req)) {
+  if (!${SAME_ORIGIN_REQUEST_FUNCTION}(req)) {
     res.status(403).json({ error: 'Forbidden' });
     return;
   }

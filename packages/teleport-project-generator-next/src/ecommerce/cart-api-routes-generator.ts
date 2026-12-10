@@ -1,7 +1,5 @@
-import {
-  generateCommonJsSessionTokenResolverCode,
-  SAME_ORIGIN_GUARD_SOURCE,
-} from '@teleporthq/teleport-plugin-next-workflows'
+import { generateCommonJsSessionTokenResolverCode } from '@teleporthq/teleport-plugin-next-workflows'
+import { SameOriginRequest } from '@teleporthq/teleport-shared'
 import { generateDbImport, isPostgresCartDataSource } from './ecommerce-api-routes-generator'
 
 // Re-exported from `ecommerce-api-routes-generator`, which owns the
@@ -19,7 +17,9 @@ export { isPostgresCartDataSource }
  *   - mark-ordered: flip the active cart's status to 'ordered'
  *
  * Identity is resolved server-side: the NextAuth token's user id when logged
- * in, else a client-supplied guest `sessionId`. The cart is product-level
+ * in, else a client-supplied guest `sessionId`. Every operation answers only
+ * the site's own pages and its server (`SameOriginRequest`); any other page
+ * gets 403 before an identity is read. The cart is product-level
  * (the `teleport_cart_items` table has no variant column), so quantities are
  * summed per product. Every operation is wrapped so a DB failure returns HTTP
  * 200 `{ ok: false }` and NEVER throws — the UI keeps working from
@@ -613,11 +613,14 @@ async function handleMarkOrdered(req, res, body) {
   }
 }
 
-${SAME_ORIGIN_GUARD_SOURCE}
+${SameOriginRequest.SAME_ORIGIN_REQUEST_SOURCE}
 module.exports = async function handler(req, res) {
-  // A page of another site never changes the shopper's cart; this
-  // deployment's own server call (mark-ordered) names no page and passes.
-  if (req.method !== 'GET' && req.method !== 'HEAD' && !__tqIsSameOriginRequest(req)) {
+  // A page of another site never changes the shopper's cart (every op that
+  // writes takes only a POST); this deployment's own server call
+  // (mark-ordered) names no page and passes.
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !${
+    SameOriginRequest.SAME_ORIGIN_REQUEST_FUNCTION
+  }(req)) {
     return res.status(403).json({ ok: false, error: 'Forbidden' })
   }
   var op = req.query.op

@@ -5,6 +5,8 @@ import {
   FileType,
 } from '@teleporthq/teleport-types'
 import * as types from '@babel/types'
+import { parseExpression } from '@babel/parser'
+import { pageTranslationKeysSpecifier } from './page-translation-keys'
 
 // This plugin is responsible for adding the locale fetcher to the getStaticProps function
 // This adds getStaticProps by default to all the pages. If getStaticProps is already present, it will add the locale fetcher to it
@@ -12,6 +14,48 @@ import * as types from '@babel/types'
 // What happens if one of the component that the page is using is using locales. In that case, the page will need the locales to be fetched.
 
 const MESSAGES_IDENTIFIER = 'messages'
+
+/**
+ * The statement this plugin put in a data function to load the page's
+ * messages, when it has one: a plugin that replaces the function takes the
+ * statement along as it is.
+ */
+export const findMessagesLoader = (
+  statements: types.Statement[]
+): types.VariableDeclaration | undefined =>
+  statements.find(
+    (statement): statement is types.VariableDeclaration =>
+      statement.type === 'VariableDeclaration' &&
+      statement.declarations.some(
+        (declarator) =>
+          declarator.id.type === 'Identifier' && declarator.id.name === MESSAGES_IDENTIFIER
+      )
+  )
+
+/**
+ * `const messages = <the language's translations, only the keys the page reads>`.
+ * A key the language has no translation for is left out: `undefined` cannot
+ * travel in a page's props.
+ */
+const buildPageMessagesFetcherAST = (keysSpecifier: string) =>
+  types.variableDeclaration('const', [
+    types.variableDeclarator(
+      types.identifier(MESSAGES_IDENTIFIER),
+      parseExpression(
+        `await Promise.all([
+          import('/locales/' + context.locale + '.json'),
+          import(${JSON.stringify(keysSpecifier)}),
+        ]).then(([translations, pageKeys]) =>
+          Object.fromEntries(
+            pageKeys.default
+              .filter((key) => key in translations.default)
+              .map((key) => [key, translations.default[key]])
+          )
+        )`,
+        { allowAwaitOutsideFunction: true }
+      )
+    ),
+  ])
 
 /** `const messages = (await import('/locales/' + context.locale + '.json')).default` */
 const buildMessagesFetcherAST = () =>
@@ -129,7 +173,19 @@ const collectPropsObjects = (node: unknown, found: types.ObjectExpression[] = []
 const alreadyHasMessages = (propsObject: types.ObjectExpression) =>
   propsObject.properties.some((property) => isNamedObjectProperty(property, MESSAGES_IDENTIFIER))
 
-export const createNextLocaleFetcherPlugin: ComponentPluginFactory<{}> = () => {
+interface LocaleFetcherConfig {
+  /**
+   * The page loads only the translations it reads, from the list
+   * `NextPageTranslationKeysProjectPlugin` writes for it. Without it the page
+   * loads the language's whole file: a page generated on its own, with no
+   * project around it to write the list.
+   */
+  pageTranslationKeys: boolean
+}
+
+export const createNextLocaleFetcherPlugin: ComponentPluginFactory<LocaleFetcherConfig> = (
+  config
+) => {
   const nextLocaleFetcher: ComponentPlugin = async (structure) => {
     const { chunks } = structure
     if (structure.options.skipI18n) {
@@ -142,7 +198,9 @@ export const createNextLocaleFetcherPlugin: ComponentPluginFactory<{}> = () => {
     }
 
     const getStaticPropsChunk = chunks.find((chunk) => chunk.name === 'getStaticProps')
-    const fetcher = buildMessagesFetcherAST()
+    const fetcher = config?.pageTranslationKeys
+      ? buildPageMessagesFetcherAST(pageTranslationKeysSpecifier(structure.uidl))
+      : buildMessagesFetcherAST()
 
     if (
       getStaticPropsChunk &&

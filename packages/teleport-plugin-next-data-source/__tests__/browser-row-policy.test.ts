@@ -444,7 +444,9 @@ describe('products: a visitor reads the active products', () => {
       'SELECT tp.slug, fpc.blurb FROM featured_product_curations fpc INNER JOIN teleport_products tp ON tp.id = fpc.product_id ORDER BY fpc.display_rank ASC LIMIT 8'
     await products.pageFetch({ rawQuery: featured })
     expect(products.queries.map((q) => q.sql)).toEqual([
+      'BEGIN READ ONLY',
       `WITH "teleport_products" AS (SELECT * FROM "teleport_products" AS __brp_rows WHERE (LOWER(TRIM(status)) = 'active')) ${featured}`,
+      'ROLLBACK',
     ])
 
     // Its own WITH list comes after, so its entries read the visitor's rows too.
@@ -452,12 +454,18 @@ describe('products: a visitor reads the active products', () => {
       'WITH picks AS (SELECT * FROM teleport_products WHERE price > 6) SELECT slug FROM picks;'
     await products.pageFetch({ rawQuery: picked })
     expect(products.queries.map((q) => q.sql)).toEqual([
+      'BEGIN READ ONLY',
       `WITH "teleport_products" AS (SELECT * FROM "teleport_products" AS __brp_rows WHERE (LOWER(TRIM(status)) = 'active')),  picks AS (SELECT * FROM teleport_products WHERE price > 6) SELECT slug FROM picks`,
+      'ROLLBACK',
     ])
 
     // A statement over no narrowed table runs as written.
     await products.pageFetch({ rawQuery: 'SELECT id FROM category_tiles' })
-    expect(products.queries.map((q) => q.sql)).toEqual(['SELECT id FROM category_tiles'])
+    expect(products.queries.map((q) => q.sql)).toEqual([
+      'BEGIN READ ONLY',
+      'SELECT id FROM category_tiles',
+      'ROLLBACK',
+    ])
 
     // The store's own server code still reads every product.
     await products.serverFetch()
@@ -606,7 +614,7 @@ describe('the AI assistant tables are read by the store only', () => {
     const guest = await open.run({
       query: { rawQuery: 'SELECT message FROM teleport_ai_chat_messages' },
     })
-    expect(guest.status).toBe(401)
+    expect(guest.status).toBe(403)
     expect(guest.queries).toEqual([])
   })
 })

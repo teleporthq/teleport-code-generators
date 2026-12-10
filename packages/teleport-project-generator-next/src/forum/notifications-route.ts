@@ -1,22 +1,11 @@
-import { SessionCookieResolver } from '@teleporthq/teleport-shared'
-import {
-  SAME_ORIGIN_GUARD_SOURCE,
-  securityRuntimeSpecifier,
-} from '@teleporthq/teleport-plugin-next-workflows'
+import { SameOriginRequest, SessionCookieResolver } from '@teleporthq/teleport-shared'
+import { securityRuntimeSpecifier } from '@teleporthq/teleport-plugin-next-workflows'
 import { toJsLiteral } from '../pwa/source-literals'
 import { FORUM_PAGE_DATA_MODULE_NAME, FORUM_PAGE_DATA_MODULE_PATH } from './page-data-source'
 import { FORUM_ROUTE_ROOT } from './replies-route'
 
 export const FORUM_NOTIFICATIONS_ROUTE = '/api/plugins/forum/notifications'
 
-/**
- * `isSameOrigin(req)`: a write the forum's routes take only from the site's
- * own pages. It is the one check every route that acts on the visitor's
- * session cookie runs (teleport-plugin-next-workflows `same-origin-guard.ts`):
- * a sibling site on the shared hosting domain gets the cookie sent along too.
- */
-export const FORUM_SAME_ORIGIN_SOURCE = `${SAME_ORIGIN_GUARD_SOURCE}
-var isSameOrigin = __tqIsSameOriginRequest;`
 const DATA_MODULE_IMPORT = `${FORUM_ROUTE_ROOT}/${FORUM_PAGE_DATA_MODULE_PATH.join(
   '/'
 )}/${FORUM_PAGE_DATA_MODULE_NAME}`
@@ -39,8 +28,7 @@ ${SessionCookieResolver.generateCommonJsSessionTokenResolverCode(FORUM_ROUTE_ROO
 
 var RATE_LIMIT = { scope: 'forum-notifications', limit: 60, windowSeconds: 600 };
 
-${FORUM_SAME_ORIGIN_SOURCE}
-
+${SameOriginRequest.SAME_ORIGIN_REQUEST_SOURCE}
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (req.method !== 'GET' && req.method !== 'POST') {
@@ -65,7 +53,7 @@ export default async function handler(req, res) {
       var page = await forum.loadNotifications(session, { limit: limit });
       return res.status(200).json({ success: true, items: page.items, unreadCount: page.unreadCount });
     }
-    if (!isSameOrigin(req)) {
+    if (!${SameOriginRequest.SAME_ORIGIN_REQUEST_FUNCTION}(req)) {
       return res.status(403).json({ success: false, error: 'Forbidden' });
     }
     var body = req.body && typeof req.body === 'object' ? req.body : {};

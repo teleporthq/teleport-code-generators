@@ -24,6 +24,7 @@ import { AUTOMATIONS_PATH } from './automations/automations-scope'
 import { APP_EVENTS_FILE_NAME, APP_EVENTS_PATH } from './automations/app-events-source'
 import { CONFIGURED_NEXTAUTH_URL_EXPRESSION } from './configured-nextauth-url'
 import { generateSelfCallHeadersCode } from './self-call-headers'
+import { SAME_ORIGIN_REQUEST_FUNCTION, SAME_ORIGIN_REQUEST_SOURCE } from './same-origin-request'
 
 export const DATA_NODE_TYPES: ReadonlySet<string> = new Set([
   'data-select',
@@ -453,12 +454,22 @@ const getClient = () => {
 };
 
 /**
- * Validate all filter field names (source) to prevent identifier injection.
+ * The column a filter names, whichever key a data step writes it under. Read
+ * in the order the server runtime reads it when it binds a read to the visitor
+ * (scopedToIdentity), so every check here and the WHERE clause name the column
+ * that binding saw.
+ */
+function filterColumn(filter) {
+  return filter && typeof filter === 'object' ? filter.column || filter.source || filter.field : undefined;
+}
+
+/**
+ * Validate all filter column names to prevent identifier injection.
  */
 function validateFilters(filters) {
   if (!filters || !Array.isArray(filters)) return;
   for (var i = 0; i < filters.length; i++) {
-    var filterField = filters[i].source || filters[i].field;
+    var filterField = filterColumn(filters[i]);
     if (filterField) {
       assertIdentifierSafe(filterField, 'filter field');
     }
@@ -534,9 +545,17 @@ function refuseUnscopedWrite(field) {
   return err;
 }
 
+function refuseUnfilteredWrite() {
+  var err = new Error('Refused: no filter limits this write, so it would change every row.');
+  err.status = 400;
+  return err;
+}
+
 // \`strict\` (every UPDATE and DELETE): a filter that lost its value, or names no
 // column, REFUSES the write instead of being left out — leaving it out widens
-// the write to every row of the table. An empty list matches no row.
+// the write to every row of the table. So does a write with no filter, or one
+// whose every filter adds no condition: it always names the rows it changes.
+// An empty list matches no row.
 function buildWhereClause(filters, queryParams, startIndex, options) {
   var conditions = [];
   var paramIndex = startIndex;
@@ -549,6 +568,7 @@ function buildWhereClause(filters, queryParams, startIndex, options) {
   var visitorScoped = !!ownerScope && __dataReadIsBoundToVisitor(ownerScope, filters);
 
   if (!filters || !Array.isArray(filters) || filters.length === 0) {
+    if (strict) throw refuseUnfilteredWrite();
     return { clause: '', paramIndex: paramIndex };
   }
 
@@ -556,7 +576,7 @@ function buildWhereClause(filters, queryParams, startIndex, options) {
 
   for (var i = 0; i < filters.length; i++) {
     var f = filters[i];
-    var field = f.source || f.field;
+    var field = filterColumn(f);
     if (!field) {
       if (strict) throw refuseUnscopedWrite('');
       continue;
@@ -649,6 +669,8 @@ function buildWhereClause(filters, queryParams, startIndex, options) {
     }
   }
 
+  if (strict && conditions.length === 0) throw refuseUnfilteredWrite();
+
   return {
     clause: conditions.length > 0 ? ' WHERE ' + conditions.join(' AND ') : '',
     paramIndex: paramIndex
@@ -684,17 +706,17 @@ async function handleSelect(client, body, req) {
   // judgement, not the browser clock's, and nothing unlaunched is handed out.
   var feed = __taPublicFeed(req, tableName);
   if (feed) {
-    __taAssertFeedFields(tableName, feed, filters.map(function(f) { return f && (f.source || f.field); }));
+    __taAssertFeedFields(tableName, feed, filters.map(filterColumn));
     __taAssertFeedFields(tableName, feed, sorts.map(function(s) { return s && s.field; }));
   }
   // A browser never filters, sorts or selects by a credential column.
-  __dataAssertNoCredentialFields(req, tableName, filters.map(function(f) { return f && (f.source || f.field); })
+  __dataAssertNoCredentialFields(req, tableName, filters.map(filterColumn)
     .concat(sorts.map(function(s) { return s && s.field; }), selectedColumns));
   // A browser reads a published table's public rows, and never names a hidden
   // column — to read it, filter by it or sort by it.
   var rowPolicy = __dataRowPolicy(req, tableName);
   if (rowPolicy) {
-    __dataAssertVisibleFields(rowPolicy, filters.map(function(f) { return f && (f.source || f.field); }));
+    __dataAssertVisibleFields(rowPolicy, filters.map(filterColumn));
     __dataAssertVisibleFields(rowPolicy, sorts.map(function(s) { return s && s.field; }));
     __dataAssertVisibleFields(rowPolicy, selectedColumns);
   }
@@ -781,12 +803,12 @@ async function handleCount(client, body, req) {
 
   var feed = __taPublicFeed(req, tableName);
   if (feed) {
-    __taAssertFeedFields(tableName, feed, filters.map(function(f) { return f && (f.source || f.field); }));
+    __taAssertFeedFields(tableName, feed, filters.map(filterColumn));
   }
-  __dataAssertNoCredentialFields(req, tableName, filters.map(function(f) { return f && (f.source || f.field); }));
+  __dataAssertNoCredentialFields(req, tableName, filters.map(filterColumn));
   var rowPolicy = __dataRowPolicy(req, tableName);
   if (rowPolicy) {
-    __dataAssertVisibleFields(rowPolicy, filters.map(function(f) { return f && (f.source || f.field); }));
+    __dataAssertVisibleFields(rowPolicy, filters.map(filterColumn));
   }
   var ownerScope = await __dataOwnerScope(req, tableName);
   var queryParams = [];
@@ -1138,7 +1160,7 @@ async function handleDelete(client, body, req) {
   var deletedId = null;
   if (filters && filters.length > 0) {
     for (var fi = 0; fi < filters.length; fi++) {
-      var filterField = filters[fi].source || filters[fi].field;
+      var filterField = filterColumn(filters[fi]);
       if (filterField === 'id') {
         deletedId = filters[fi].destination !== undefined ? filters[fi].destination : filters[fi].value;
         break;
@@ -1292,6 +1314,8 @@ ${
 
   // Validate the raw query for forbidden operations before execution
   assertQuerySafe(query);
+  var forVisitor = __dataReadsForVisitor(req);
+  if (forVisitor) query = __dataVisitorStatement(query);
 
   if (query.indexOf('vector') !== -1 || query.indexOf('::vector') !== -1 || query.indexOf('<=>' ) !== -1) {
     await ensurePgVector(client);
@@ -1305,13 +1329,15 @@ ${
   var rows = Array.isArray(result.rows) ? result.rows : [];
   var namedCredentials = __dataIsServerJob(req) || isAuthLayerCall(req) ? __taCredentialsNamedBy(query, rows) : [];
   rows = __taWithoutCredentials(rows, null, namedCredentials);
+  if (forVisitor) rows = __dataVisitorRows(query, rows);
 
   // Auto-fire the low-stock alert when the workflow runs the post-
   // stock-decrement SELECT and gets back a non-empty list. The
   // workflow's own email-payload-builder node (af26cd7e) returns
   // skip:true and never dispatches; this fire-and-forget covers
   // that gap without requiring the AI to wire an email-send node.
-  if (LOW_STOCK_ALERTS_ENABLED && rows.length > 0 && looksLikeLowStockProductSelect(query)) {
+  // A statement run for a visitor is a question about stock, not that SELECT.
+  if (LOW_STOCK_ALERTS_ENABLED && !forVisitor && rows.length > 0 && looksLikeLowStockProductSelect(query)) {
     fireAndForgetLowStockAlert(req, rows, extractThresholdFromQuery(query));
 ${
   recordsLowStock ? '    recordLowStockEvents(req, rows, extractThresholdFromQuery(query));\n' : ''
@@ -1625,7 +1651,7 @@ function __dataIsOwnerColumn(scope, field) {
 function __dataNamesGuestKey(filters) {
   for (var i = 0; i < filters.length; i++) {
     var f = filters[i] || {};
-    var column = __taNormalizeTable(f.source || f.field);
+    var column = __taNormalizeTable(filterColumn(f));
     var value = f.destination !== undefined ? f.destination : f.value;
     if (
       GUEST_KEY_COLUMNS.indexOf(column) !== -1 &&
@@ -1660,7 +1686,7 @@ function __dataReadIsBoundToVisitor(scope, filters) {
   }
   for (var i = 0; i < filters.length; i++) {
     var f = filters[i] || {};
-    var field = f.source || f.field;
+    var field = filterColumn(f);
     if (!field || !__dataIsOwnerColumn(scope, field)) continue;
     var value = f.destination !== undefined ? f.destination : f.value;
     if (__dataOwnerClause(scope, field, value, f.operand || f.operator || '=', f, filters) === null) return true;
@@ -1783,6 +1809,76 @@ function __dataWithoutHidden(policy, rows) {
     });
     return copy;
   });
+}
+
+// A statement a server step runs for a visitor from SQL it did not write (the
+// AI data step marks its call x-tq-restricted-sql) reads every table that has a
+// visitor policy as the visitor's browser is served it. The mark only ever
+// narrows a read, so it counts whoever sends it.
+function __dataReadsForVisitor(req) {
+  var mark = req && req.headers && req.headers['x-tq-restricted-sql'];
+  return (Array.isArray(mark) ? mark[0] : mark) === '1';
+}
+
+function __dataRefuseForVisitor(what) {
+  var err = new Error('Forbidden: ' + what + ' cannot be read for a visitor');
+  err.status = 403;
+  return err;
+}
+
+// The tables with a visitor policy that a statement's text (comments and
+// literals out, see __taCleanSql) names.
+function __dataPolicyTablesNamed(cleanedText) {
+  return Object.keys(BROWSER_ROW_POLICIES).filter(function(table) {
+    return new RegExp('(?:^|[^A-Za-z0-9_$])"?' + table + '"?(?![A-Za-z0-9_$])', 'i').test(cleanedText);
+  });
+}
+
+// The statement over the rows a visitor is served: each table with a visitor
+// policy that it reads becomes a WITH entry of the same name, ahead of the
+// statement's own entries, and its references resolve to that entry:
+//
+//   WITH "teleport_products" AS (SELECT * FROM "teleport_products" AS __dv_rows WHERE (<predicate>)) <statement>
+//
+// Inside its own definition the entry names the table itself (a WITH that is
+// not RECURSIVE does not see itself), and a hidden column reads NULL however
+// the statement spells it. A statement this cannot vouch for is refused:
+// unreadable or opaque, RECURSIVE (its entries would see themselves), or naming
+// a narrowed table through a schema, which reaches the table past the entry.
+// The per-table read routes narrow a page's own statement the same way
+// (teleport-plugin-next-data-source, browser-row-policy.ts).
+function __dataVisitorStatement(sql) {
+  var cleaned = __taCleanSql(sql);
+  if (!cleaned.ok || __TA_OPAQUE_SQL_RE.test(cleaned.text)) throw __dataRefuseForVisitor('this statement');
+  var tables = __dataPolicyTablesNamed(cleaned.text);
+  if (tables.length === 0) return sql;
+  var leading = /^\\s*with\\b(\\s+recursive\\b)?/i.exec(cleaned.text);
+  if (leading && leading[1]) throw __dataRefuseForVisitor('a recursive statement');
+  tables.forEach(function(table) {
+    if (new RegExp('\\\\.\\\\s*"?' + table + '"?(?![A-Za-z0-9_$])', 'i').test(cleaned.text)) throw __dataRefuseForVisitor(table);
+  });
+  var entries = tables.map(function(table) {
+    var policy = BROWSER_ROW_POLICIES[table];
+    var hidden = {};
+    policy.hiddenColumns.forEach(function(column) { hidden[column] = null; });
+    var columns = policy.hiddenColumns.length > 0
+      ? '(jsonb_populate_record(__dv_rows, ' + "'" + JSON.stringify(hidden) + "'" + '::jsonb)).*'
+      : '*';
+    return '"' + table + '" AS (SELECT ' + columns + ' FROM "' + table + '" AS __dv_rows WHERE (' + policy.predicate + '))';
+  });
+  var trimmed = String(sql).trim().replace(/;\\s*$/, '');
+  if (!leading) return 'WITH ' + entries.join(', ') + ' ' + trimmed;
+  var own = /^with\\b/i.exec(trimmed);
+  if (!own) throw __dataRefuseForVisitor('this statement');
+  return 'WITH ' + entries.join(', ') + ',' + trimmed.slice(own[0].length);
+}
+
+// The rows of a statement read for a visitor, without the hidden columns of the
+// tables it read.
+function __dataVisitorRows(sql, rows) {
+  return __dataPolicyTablesNamed(__taCleanSql(sql).text).reduce(function(current, table) {
+    return __dataWithoutHidden(BROWSER_ROW_POLICIES[table], current);
+  }, rows);
 }
 
 // Without NEXTAUTH_SECRET the app cannot tell its own server calls from a
@@ -1969,7 +2065,7 @@ async function assertSessionOwnsUsersRow(req, operation, body) {
   var filters = body.filters || [];
   var idFilter = null;
   for (var i = 0; i < filters.length; i++) {
-    var field = filters[i].source || filters[i].field;
+    var field = filterColumn(filters[i]);
     if (field === 'id') {
       idFilter = filters[i].destination !== undefined ? filters[i].destination : filters[i].value;
       break;
@@ -1982,9 +2078,13 @@ async function assertSessionOwnsUsersRow(req, operation, body) {
   }
 }
 
+${SAME_ORIGIN_REQUEST_SOURCE}
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+  if (!${SAME_ORIGIN_REQUEST_FUNCTION}(req)) {
+    return res.status(403).json({ error: 'Forbidden' });
   }
 ${withAutomations ? '  kickDueAutomations(req);\n' : ''}
   var params = req.query.params;

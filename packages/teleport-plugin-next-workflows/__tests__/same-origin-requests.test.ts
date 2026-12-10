@@ -1,4 +1,4 @@
-import { SAME_ORIGIN_GUARD_SOURCE } from '../src/same-origin-guard'
+import { SAME_ORIGIN_REQUEST_SOURCE } from '../src/same-origin-request'
 import {
   generateCronAPIRoute,
   generateServerSegmentAPIRoute,
@@ -26,7 +26,7 @@ const OWN_PAGE = { host: SITE, origin: `https://${SITE}`, 'sec-fetch-site': 'sam
 
 const guard = (env: Record<string, string> = {}) =>
   // eslint-disable-next-line no-new-func
-  new Function('process', `${SAME_ORIGIN_GUARD_SOURCE}\nreturn __tqIsSameOriginRequest;`)({
+  new Function('process', `${SAME_ORIGIN_REQUEST_SOURCE}\nreturn __tqIsSameOriginRequest;`)({
     env,
   }) as (req: unknown) => boolean
 

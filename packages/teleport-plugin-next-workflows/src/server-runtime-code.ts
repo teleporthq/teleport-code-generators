@@ -3,6 +3,7 @@ import { generateCommonJsSessionTokenResolverCode } from './session-cookie-resol
 import { ROLE_OF_TOKEN_CODE } from './workflow-auth-generator'
 import { SESSION_STAMP_KEY } from './session-revocation-generator'
 import { generateVercelFunctionsLoaderCode } from './vercel-functions'
+import { SEALED_FOR_RUN_KEY } from './sealed-results'
 
 /** How long a signed step result stays good: older ones are refused. */
 export const SIGNED_RESULT_MAX_AGE_MS = 10 * 60 * 1000
@@ -32,19 +33,23 @@ export const STEP_EXPIRED_MESSAGE = 'This took too long. Please start again.'
  * - `segmentReply` signs every result its segment produced (`__sig`, an HMAC
  *   keyed from NEXTAUTH_SECRET over the workflow, the producing segment, the
  *   run, the time of signing, the node id and the JSON value), and one link of
- *   the run's chain (`__sigOrder`): the order of the context's keys as the
- *   caller will hold them (`params` in custom JavaScript are read by
- *   position), the call's number in the run, and the signature of every result
- *   the caller may hand on, bound to the same workflow, run and time.
- * - `claimSegmentContext` puts the keys back in that signed order (a key the
- *   request left out keeps its slot, empty), empties every server result whose
- *   signature does not hold — another workflow's, another run's, one older
- *   than ten minutes, one the link does not list with that very signature (a
- *   result of another call of the same segment: a run is one chain) — drops
- *   custom-node and loop bookkeeping a request cannot legitimately carry,
- *   skips every node a server if / switch upstream did not choose (or whose
- *   decision is missing), and takes `__previousNodeResult` from the signed
- *   result of the server node that ran just before.
+ *   the run's chain (`__sigOrder`): the keys of the step results the caller
+ *   will hold, in order, the call's number in the run, and the signature of
+ *   every result the caller may hand on, bound to the same workflow, run and
+ *   time.
+ * - `claimSegmentContext` keeps a slot, empty, for every key the link lists
+ *   and the request left out (leaving out a result moves none of the others),
+ *   drops every server result the link does not list and empties every one
+ *   whose signature does not hold — another workflow's, another run's, one
+ *   older than ten minutes, one the link does not list with that very
+ *   signature (a result of another call of the same segment: a run is one
+ *   chain) — keeps only the results of the steps that run before the segment,
+ *   in the order the workflow runs them, which is the order custom JavaScript
+ *   reads them in (`keepUpstreamResults`), drops custom-node and loop
+ *   bookkeeping a request cannot legitimately carry, skips every node a server
+ *   if / switch upstream did not choose (or whose decision is missing), and
+ *   takes `__previousNodeResult` from the signed result of the server node
+ *   that ran just before.
  *
  * WHO THE VISITOR IS comes from the session cookie, never from the request
  * body. `claimSegmentContext` drops whatever the request says about it and
@@ -68,6 +73,11 @@ export const STEP_EXPIRED_MESSAGE = 'This took too long. Please start again.'
  * relayed result once its signature holds). The browser relays it without
  * ever reading it, and a later segment's reply hands back the sealed form,
  * never the opened one.
+ *
+ * A step marked \`sealResultOnServer\` (sealed-results.ts) makes the same trip
+ * sealed for its run: the seal binds the workflow, the run and the step, so
+ * it opens only as that step's result in the later segments of that run
+ * (\`sealForRun\`, \`openResultsSealedForRun\`).
  *
  * The facts about the graph each route needs are baked into its
  * SEGMENT_CONFIG at generation time (see segment-trust.ts).
@@ -115,18 +125,41 @@ var SEAL_TAG_BYTES = 16;
 
 var SEAL_AAD = Buffer.from('teleport-workflow-sealed-result:v1', 'utf8');
 
-// The sealed form of a credential result; undefined (the result is then not
-// replied at all) without an app secret, whose key anyone could derive.
-function sealResult(value) {
+// A value encrypted and authenticated under this app's key, bound to \`aad\`
+// (base64); undefined without an app secret, whose key anyone could derive.
+function sealText(value, aad) {
   if (!process.env.NEXTAUTH_SECRET) return undefined;
   var serialized;
   try { serialized = JSON.stringify(value); } catch (e) { return undefined; }
   if (serialized === undefined) return undefined;
   var iv = crypto.randomBytes(SEAL_IV_BYTES);
   var cipher = crypto.createCipheriv('aes-256-gcm', sealKey(), iv);
-  cipher.setAAD(SEAL_AAD);
+  cipher.setAAD(aad);
   var data = Buffer.concat([cipher.update(serialized, 'utf8'), cipher.final()]);
-  return { __sealed: Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64') };
+  return Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64');
+}
+
+// { value } when \`text\` opens under this app's key and \`aad\`, else null.
+function openText(text, aad) {
+  if (!process.env.NEXTAUTH_SECRET || typeof text !== 'string') return null;
+  try {
+    var raw = Buffer.from(text, 'base64');
+    if (raw.length <= SEAL_IV_BYTES + SEAL_TAG_BYTES) return null;
+    var decipher = crypto.createDecipheriv('aes-256-gcm', sealKey(), raw.subarray(0, SEAL_IV_BYTES));
+    decipher.setAAD(aad);
+    decipher.setAuthTag(raw.subarray(SEAL_IV_BYTES, SEAL_IV_BYTES + SEAL_TAG_BYTES));
+    var data = Buffer.concat([decipher.update(raw.subarray(SEAL_IV_BYTES + SEAL_TAG_BYTES)), decipher.final()]);
+    return { value: JSON.parse(data.toString('utf8')) };
+  } catch (e) {
+    return null;
+  }
+}
+
+// The sealed form of a credential result; undefined (the result is then not
+// replied at all) without an app secret.
+function sealResult(value) {
+  var text = sealText(value, SEAL_AAD);
+  return text === undefined ? undefined : { __sealed: text };
 }
 
 function isSealedResult(value) {
@@ -136,18 +169,29 @@ function isSealedResult(value) {
 
 // { value } when the sealed form opens under this app's key, else null.
 function openSealedResult(sealed) {
-  if (!process.env.NEXTAUTH_SECRET) return null;
-  try {
-    var raw = Buffer.from(sealed.__sealed, 'base64');
-    if (raw.length <= SEAL_IV_BYTES + SEAL_TAG_BYTES) return null;
-    var decipher = crypto.createDecipheriv('aes-256-gcm', sealKey(), raw.subarray(0, SEAL_IV_BYTES));
-    decipher.setAAD(SEAL_AAD);
-    decipher.setAuthTag(raw.subarray(SEAL_IV_BYTES, SEAL_IV_BYTES + SEAL_TAG_BYTES));
-    var data = Buffer.concat([decipher.update(raw.subarray(SEAL_IV_BYTES + SEAL_TAG_BYTES)), decipher.final()]);
-    return { value: JSON.parse(data.toString('utf8')) };
-  } catch (e) {
-    return null;
-  }
+  return openText(sealed.__sealed, SEAL_AAD);
+}
+
+// A step result sealed for its run (sealResultOnServer, see sealed-results.ts)
+// is bound to the workflow, the run and the step: it opens as that step's
+// result in that run of that workflow, and as nothing else.
+var SEALED_FOR_RUN_KEY = ${JSON.stringify(SEALED_FOR_RUN_KEY)};
+
+function runSealAad(workflowId, runId, nodeId) {
+  return Buffer.from(JSON.stringify(['sealed-step-result', 1, workflowId, runId, nodeId]), 'utf8');
+}
+
+function sealForRun(workflowId, runId, nodeId, value) {
+  var text = sealText(value, runSealAad(workflowId, runId, nodeId));
+  if (text === undefined) return undefined;
+  var sealed = {};
+  sealed[SEALED_FOR_RUN_KEY] = text;
+  return sealed;
+}
+
+function openSealedForRun(workflowId, runId, nodeId, sealed) {
+  if (!sealed || typeof sealed !== 'object' || Array.isArray(sealed) || Object.keys(sealed).length !== 1) return null;
+  return openText(sealed[SEALED_FOR_RUN_KEY], runSealAad(workflowId, runId, nodeId));
 }
 
 // Without an app secret every key here would derive from '' — a value anyone
@@ -301,8 +345,9 @@ function restoreOrder(context, keys) {
   }
 }
 
-// Empties every relayed result whose signature does not hold — checked against
-// the signature the link the request continues lists for it, never one the
+// Drops every relayed result the link the request continues does not list (the
+// caller never held it), empties every listed one whose signature does not
+// hold — checked against the signature that link lists for it, never one the
 // request supplies alongside — and returns { accepted, expired }: the
 // signatures of the results it kept, and whether one of them was signed in this
 // run but has expired.
@@ -318,7 +363,9 @@ function dropUnsignedResults(segmentConfig, run, context, order, now) {
     var signature = has(order.sigs, id) ? order.sigs[id] : null;
     var verdict = signature ? signatureVerdict(segmentConfig, run, id, context[id], signature, now) : 'invalid';
     if (verdict === 'expired') expired = true;
-    if (!listed[id] || verdict !== 'valid') {
+    if (!listed[id]) {
+      delete context[id];
+    } else if (verdict !== 'valid') {
       context[id] = undefined;
     } else {
       accepted[id] = signature;
@@ -343,28 +390,46 @@ function stripForeignControlKeys(segmentConfig, context) {
     delete context.__customNodeIds;
     delete context.__customParams;
   }
-  var bodies = segmentConfig.loopBodies || {};
-  if (context.__loopNodeIds && typeof context.__loopNodeIds === 'object') {
-    var keptLoops = {};
-    Object.keys(context.__loopNodeIds).forEach(function(id) {
-      if (has(bodies, id) && context.__loopNodeIds[id]) keptLoops[id] = true;
-    });
-    context.__loopNodeIds = keptLoops;
-  } else {
+  // A route runs between the segments of its graph, never inside one of its
+  // loops (a loop and its body share a segment): no loop scope is open when a
+  // request arrives, and every loop of the graph is scaffolding, never a step
+  // result custom JavaScript reads by position.
+  delete context.__loopScopeStack;
+  var loopIds = Object.keys(segmentConfig.loopBodies || {});
+  if (loopIds.length === 0) {
     delete context.__loopNodeIds;
+    return;
   }
-  if (Array.isArray(context.__loopScopeStack)) {
-    context.__loopScopeStack = context.__loopScopeStack
-      .filter(function(scope) { return scope && typeof scope.loopNodeId === 'string' && has(bodies, scope.loopNodeId); })
-      .map(function(scope) {
-        var claimed = scope.bodyNodeIds && typeof scope.bodyNodeIds === 'object' ? scope.bodyNodeIds : {};
-        var body = {};
-        bodies[scope.loopNodeId].forEach(function(id) { if (claimed[id]) body[id] = true; });
-        return { loopNodeId: scope.loopNodeId, bodyNodeIds: body };
-      });
-  } else {
-    delete context.__loopScopeStack;
+  context.__loopNodeIds = {};
+  loopIds.forEach(function(id) { context.__loopNodeIds[id] = true; });
+}
+
+// The step results a request may hand a route are those of the steps that run
+// before its segment (SEGMENT_CONFIG.upstreamNodeIds, see segment-trust.ts),
+// and custom JavaScript reads them by position (\`params\`). So the route keeps
+// exactly those, in the order the workflow runs them, whatever else a request
+// carries and in whatever order it sends them; beside them only the runtime's
+// own keys and the trigger's element. A custom node's segment runs in its
+// caller's context, which it keeps: of the custom node's own steps it keeps
+// those that ran before it.
+function keepUpstreamResults(segmentConfig, context) {
+  var upstream = segmentConfig.upstreamNodeIds;
+  if (!Array.isArray(upstream)) return;
+  if (segmentConfig.customNodeIds) {
+    segmentConfig.customNodeIds.forEach(function(id) {
+      if (upstream.indexOf(id) === -1) delete context[id];
+    });
+    return;
   }
+  var held = {};
+  Object.keys(context).forEach(function(key) {
+    if (isControlKey(key) || key === 'triggerElement') return;
+    held[key] = context[key];
+    delete context[key];
+  });
+  upstream.forEach(function(id) {
+    if (has(held, id)) context[id] = held[id];
+  });
 }
 
 function gateTook(gate, when, decision) {
@@ -644,9 +709,9 @@ function bindSessionHandlers(segmentConfig, nodeHandlers) {
 // Claiming a request, replying to it
 // ---------------------------------------------------------------------------
 
-// The keys the caller holds, in order, before this segment's own results were
-// dropped — segmentReply appends what the run adds, exactly as the caller's
-// merge will. And the run each claimed context belongs to.
+// The step results the caller holds that this segment kept, in order (never one
+// of the segment's own) — segmentReply appends what the run adds, exactly as
+// the caller's merge will. And the run each claimed context belongs to.
 var __incomingOrders = new WeakMap();
 var __claimedRuns = new WeakMap();
 // The link each claimed context continues: its call number and the relayed
@@ -657,13 +722,37 @@ var __claimedLinks = new WeakMap();
 // the sealed form it relayed (see resealRelayedResults).
 var __openedResults = new WeakMap();
 
+// Opens the results of the graph's other segments sealed for this run
+// (SEGMENT_CONFIG.sealedNodeIds), each as its own step's result: whatever else
+// the request holds under such a step's key is emptied, as a result whose
+// signature does not hold is.
+function openResultsSealedForRun(segmentConfig, run, context, opened) {
+  var ids = Array.isArray(segmentConfig.sealedNodeIds) ? segmentConfig.sealedNodeIds : [];
+  if (ids.length === 0) return;
+  var own = {};
+  (segmentConfig.nodes || []).forEach(function(node) { own[node.id] = true; });
+  var workflowId = workflowIdOf(segmentConfig);
+  for (var i = 0; i < ids.length; i++) {
+    var id = ids[i];
+    if (own[id] || !has(context, id) || context[id] === undefined) continue;
+    var result = openSealedForRun(workflowId, run.id, id, context[id]);
+    if (!result) {
+      context[id] = undefined;
+      continue;
+    }
+    opened.push({ sealed: context[id], value: result.value });
+    context[id] = result.value;
+  }
+}
+
 // Opens every sealed value the request hands this segment, so its nodes read
-// the credential itself: a relayed server result (whose signature
-// dropUnsignedResults checked first), or a value the browser holds from one
-// (a custom node's output, the previous result). Only this app's server
-// seals, so what opens is what it sealed.
-function openSealedResults(context) {
+// the value itself: the results sealed for this run, and every credential — a
+// relayed server result (whose signature dropUnsignedResults checked first),
+// or a value the browser holds from one (a custom node's output, the previous
+// result). Only this app's server seals, so what opens is what it sealed.
+function openSealedResults(segmentConfig, run, context) {
   var opened = [];
+  openResultsSealedForRun(segmentConfig, run, context, opened);
   Object.keys(context).forEach(function(key) {
     if (isControlKey(key) && key !== '__previousNodeResult') return;
     if (!isSealedResult(context[key])) return;
@@ -703,12 +792,13 @@ function claimSegmentContext(segmentConfig, context) {
   context.__sigRun = { id: run.id, mac: run.mac };
   // The route's own (see VISITOR_REQUEST_INJECTION); a request never sets it.
   delete context.__request;
-  // Sealed credentials open only after their signature held.
-  openSealedResults(context);
+  keepUpstreamResults(segmentConfig, context);
+  // Sealed results open only after their signature held.
+  openSealedResults(segmentConfig, run, context);
   stripForeignControlKeys(segmentConfig, context);
   clearSessionIdentity(context);
-  __incomingOrders.set(context, Object.keys(context).filter(function(k) { return !isControlKey(k); }));
   utils.claimSegmentContext(segmentConfig, context);
+  __incomingOrders.set(context, Object.keys(context).filter(function(k) { return !isControlKey(k); }));
   enforceBranchGates(segmentConfig, context);
   resetPreviousResult(segmentConfig, context);
 }
@@ -754,6 +844,19 @@ function scrubValue(value, patterns, depth) {
   return copy || value;
 }
 
+// The segment's own results sealed for this run: replied sealed, signed below
+// like every other result (not at all without an app secret).
+function sealOwnResultsForRun(segmentConfig, context, reply, workflowId, run) {
+  var sealedIds = utils.sealedResultNodeIds(segmentConfig);
+  var nodes = segmentConfig.nodes || [];
+  for (var i = 0; i < nodes.length; i++) {
+    var id = nodes[i].id;
+    if (!sealedIds[id] || context[id] === undefined) continue;
+    var sealed = sealForRun(workflowId, run.id, id, context[id]);
+    if (sealed) reply[id] = sealed;
+  }
+}
+
 function segmentReply(segmentConfig, context, snapshot) {
   restoreStateBags(context);
   var reply = scrubSecretNames(segmentConfig, utils.segmentReply(segmentConfig, context, snapshot));
@@ -767,6 +870,7 @@ function segmentReply(segmentConfig, context, snapshot) {
   var workflowId = workflowIdOf(segmentConfig);
   var segmentId = segmentIdOf(segmentConfig);
   var run = __claimedRuns.get(context) || openRun(workflowId);
+  sealOwnResultsForRun(segmentConfig, context, reply, workflowId, run);
   var link = __claimedLinks.get(context) || { n: 0, accepted: {} };
   var at = Date.now();
   // What the next call may accept: the results this one accepted, and its own.

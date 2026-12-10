@@ -98,15 +98,23 @@ const resourceBackedBody = () => [
   ),
 ]
 
-const run = async (chunks: ComponentStructure['chunks'], skipI18n = false) => {
+const run = async (
+  chunks: ComponentStructure['chunks'],
+  skipI18n = false,
+  config?: Parameters<typeof createNextLocaleFetcherPlugin>[0]
+) => {
   const structure = {
-    uidl: { name: 'ProductDetails', node: { type: 'element', content: {} } },
+    uidl: {
+      name: 'ProductDetails',
+      node: { type: 'element', content: {} },
+      outputOptions: { fileName: '[id]', folderPath: ['shop'] },
+    },
     chunks,
     dependencies: {},
     options: { skipI18n },
   } as unknown as ComponentStructure
 
-  await createNextLocaleFetcherPlugin()(structure)
+  await createNextLocaleFetcherPlugin(config)(structure)
   return structure
 }
 
@@ -184,6 +192,63 @@ describe('a page with no data fetching of its own', () => {
     expect(code).toContain('export async function getStaticProps(context)')
     expect(messagesPropCount(code)).toBe(1)
     expect(code).toContain('...context')
+  })
+})
+
+describe('a page of a generated project', () => {
+  const KEYS_FILE = '/page-translation-keys/shop/[id].json'
+
+  /** The emitted function, run against the files it would import. */
+  const propsOf = async (code: string, files: Record<string, unknown>, locale: string) => {
+    const source = code
+      .replace('export async function', 'async function')
+      .replace(/import\(/g, '__import(')
+    const getStaticProps = new Function('__import', `${source}\nreturn getStaticProps`)(
+      async (path: string) => ({ default: files[path] })
+    )
+    return (await getStaticProps({ locale })).props
+  }
+
+  it('loads the list of its own keys, named after its file', async () => {
+    const code = codeOf(await run([jsxChunk()] as never, false, { pageTranslationKeys: true }))
+
+    expect(code).toContain(`import('${KEYS_FILE}')`)
+    expect(code).toContain(`import('/locales/' + context.locale + '.json')`)
+  })
+
+  it('hands the browser the translations on that list and no other', async () => {
+    const structure = await run(
+      [jsxChunk(), getStaticPropsChunk(resourceBackedBody())] as never,
+      false,
+      { pageTranslationKeys: true }
+    )
+    const code = codeOf(structure).replace(
+      'if (!response)',
+      'const response = { id: 7 }\n    if (!response)'
+    )
+
+    const props = await propsOf(
+      code,
+      {
+        [KEYS_FILE]: ['price_label_a1', 'only_in_english_b2'],
+        '/locales/es.json': { price_label_a1: 'Precio', checkout_title_c3: 'Pago' },
+      },
+      'es'
+    )
+
+    // A key the language has no translation for is left out: `undefined`
+    // cannot travel in a page's props, and Next refuses the whole page.
+    expect(props.messages).toEqual({ price_label_a1: 'Precio' })
+    expect(props.ecommerceProduct).toEqual({ id: 7 })
+  })
+
+  it('still loads the whole language when no project writes it a list', async () => {
+    const code = codeOf(await run([jsxChunk()] as never))
+
+    expect(code).toContain(
+      `const messages = (await import('/locales/' + context.locale + '.json')).default`
+    )
+    expect(code).not.toContain('page-translation-keys')
   })
 })
 

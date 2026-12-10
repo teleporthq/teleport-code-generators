@@ -250,6 +250,11 @@ describe('data API — no caller but the server reads a system catalog', () => {
     for (const tableName of ['information_schema.tables', 'pg_stats', 'pg_catalog.pg_user']) {
       expect((await run('select', { tableName })).status).toBe(403)
     }
+    // Like any browser, it sends no statement and reads only what pages expose.
+    const statement = await run('raw-query', { query: 'SELECT id FROM team_members', params: [] })
+    expect(statement.status).toBe(403)
+    expect(statement.queries).toEqual([])
+    expect((await run('select', { tableName: 'team_members' })).status).toBe(403)
   })
 })
 

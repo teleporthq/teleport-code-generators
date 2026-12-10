@@ -1,7 +1,7 @@
 import { UIDLWorkflows } from '@teleporthq/teleport-types'
 import { generateCommonJsSessionTokenResolverCode } from './session-cookie-resolver'
 import { REALTIME_TRIGGER_TYPES } from './graph-utils'
-import { SAME_ORIGIN_GUARD_SOURCE } from './same-origin-guard'
+import { SAME_ORIGIN_REQUEST_FUNCTION, SAME_ORIGIN_REQUEST_SOURCE } from './same-origin-request'
 
 /**
  * Who a realtime request acts for, and what it may do.
@@ -269,19 +269,19 @@ async function realtimeServerFetch(path, options, identity) {
   return fetch(url, Object.assign({}, options || {}, { headers: headers }));
 }
 
+${SAME_ORIGIN_REQUEST_SOURCE}
 // One proxied call: limits, identity, the worker's answer. The call names the
 // route's limit scope, the worker path (from the browser's body), the method,
 // the body sent upstream (only fields the route names) and whether the answer
 // tells the browser who it is. The browser gets the worker's own answer or a
 // generic error.
-${SAME_ORIGIN_GUARD_SOURCE}
 async function relay(req, res, call) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
   // A page of another site never posts, joins or leaves as the visitor.
-  if (!__tqIsSameOriginRequest(req)) {
+  if (!${SAME_ORIGIN_REQUEST_FUNCTION}(req)) {
     res.status(403).json({ error: 'Forbidden' });
     return;
   }

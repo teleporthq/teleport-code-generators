@@ -14,6 +14,9 @@
  * become the origin those calls carry the app secret to. Without a snapshot no
  * auth route has run in the process, so the variable still holds the
  * configured value.
+ *
+ * ⛔ PAIRED with `CONFIGURED_NEXTAUTH_URL` in teleport-shared
+ * `same-origin-request.ts`, which cannot import this package.
  */
 export const CONFIGURED_NEXTAUTH_URL_EXPRESSION =
   "(typeof globalThis.__tqConfiguredNextAuthUrl === 'string' ? globalThis.__tqConfiguredNextAuthUrl : process.env.NEXTAUTH_URL)"
