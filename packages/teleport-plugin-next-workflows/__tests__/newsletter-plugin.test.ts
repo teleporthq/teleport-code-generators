@@ -657,6 +657,84 @@ describe('the newsletter helper', () => {
     const forged = vector.token.slice(0, -2) + (vector.token.endsWith('AA') ? 'AB' : 'AA')
     expect(app.helper.verifyNewsletterToken(forged, 'unsubscribe')).toBeNull()
   })
+
+  it('still opens a link signed before the app secret was rotated (NEXTAUTH_SECRET_PREVIOUS)', () => {
+    const BEFORE = 'app-secret-before-rotation'
+    const AFTER = 'app-secret-after-rotation'
+    const helperOf = (env: Record<string, string | undefined>) => loadApp({ env }).helper
+    const issuedAt = Math.floor(Date.now() / 1000) - 3600
+    const sent = (['confirm', 'unsubscribe'] as const).map((purpose) => ({
+      purpose,
+      token: helperOf({ NEXTAUTH_SECRET: BEFORE }).signNewsletterToken(
+        'reader@site.test',
+        purpose,
+        issuedAt
+      ) as string,
+    }))
+
+    const rotated = helperOf({ NEXTAUTH_SECRET: AFTER, NEXTAUTH_SECRET_PREVIOUS: BEFORE })
+    for (const { purpose, token } of sent) {
+      expect(rotated.verifyNewsletterToken(token, purpose)).toEqual({
+        email: 'reader@site.test',
+        purpose,
+        issuedAt,
+      })
+      // Every other check still applies to it.
+      expect(
+        rotated.verifyNewsletterToken(token, purpose === 'confirm' ? 'unsubscribe' : 'confirm')
+      ).toBeNull()
+      const forged = token.slice(0, -2) + (token.endsWith('AA') ? 'AB' : 'AA')
+      expect(rotated.verifyNewsletterToken(forged, purpose)).toBeNull()
+
+      // Not without the previous secret, nor with another one, nor with a placeholder.
+      for (const previous of [
+        undefined,
+        '',
+        'a-third-secret',
+        'teleporthq.secrets.NEXTAUTH_SECRET_PREVIOUS',
+      ]) {
+        expect(
+          helperOf({
+            NEXTAUTH_SECRET: AFTER,
+            NEXTAUTH_SECRET_PREVIOUS: previous,
+          }).verifyNewsletterToken(token, purpose)
+        ).toBeNull()
+      }
+    }
+    // An unresolved placeholder is no key, even for a token someone signed with it.
+    const placeholder = 'teleporthq.secrets.NEXTAUTH_SECRET_PREVIOUS'
+    expect(
+      helperOf({
+        NEXTAUTH_SECRET: AFTER,
+        NEXTAUTH_SECRET_PREVIOUS: placeholder,
+      }).verifyNewsletterToken(
+        helperOf({ NEXTAUTH_SECRET: placeholder }).signNewsletterToken(
+          'reader@site.test',
+          'unsubscribe',
+          issuedAt
+        ),
+        'unsubscribe'
+      )
+    ).toBeNull()
+
+    // New links are signed with the current secret only.
+    const fresh = rotated.signNewsletterToken('reader@site.test', 'unsubscribe', issuedAt)
+    expect(fresh).toBe(
+      helperOf({ NEXTAUTH_SECRET: AFTER }).signNewsletterToken(
+        'reader@site.test',
+        'unsubscribe',
+        issuedAt
+      )
+    )
+    expect(fresh).not.toBe(sent[1].token)
+    expect(rotated.verifyNewsletterToken(fresh, 'unsubscribe')).toMatchObject({
+      email: 'reader@site.test',
+    })
+    // The previous secret alone signs and verifies nothing.
+    const previousOnly = helperOf({ NEXTAUTH_SECRET: undefined, NEXTAUTH_SECRET_PREVIOUS: BEFORE })
+    expect(previousOnly.signNewsletterToken('reader@site.test', 'unsubscribe')).toBeNull()
+    expect(previousOnly.verifyNewsletterToken(sent[1].token, 'unsubscribe')).toBeNull()
+  })
 })
 
 describe('the newsletter routes', () => {

@@ -819,6 +819,7 @@ describe('every failed sign-in does the same bcrypt work', () => {
   for (const [label, env] of [
     ['with the project pepper', ENV],
     ['on the old pepper only', { ...ENV, AUTH_PEPPER_SECRET: '' }],
+    ['after a pepper rotation', { ...ENV, AUTH_PEPPER_SECRET_PREVIOUS: 'pepper-before-rotation' }],
   ] as Array<[string, Record<string, string>]>) {
     it(label, async () => {
       const db = withSubscriber()
@@ -834,7 +835,7 @@ describe('every failed sign-in does the same bcrypt work', () => {
         expect(await app.signIn(email, 'Wrong#Pass1')).toBe('InvalidCredentials')
         compares[what] = app.bcryptWork.compares - before
       }
-      const expected = env.AUTH_PEPPER_SECRET ? 2 : 1
+      const expected = (env.AUTH_PEPPER_SECRET ? 2 : 1) + (env.AUTH_PEPPER_SECRET_PREVIOUS ? 1 : 0)
       expect(compares).toEqual({
         'an unknown address': expected,
         'a row without a password': expected,

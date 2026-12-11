@@ -190,7 +190,7 @@ ${generateArrayOverlapSqlCode()}
 ${getTransformationCode(tableName, transformOptions)}
 ${getTransformWrapperCode(tableName, transformOptions)}
 ${generateRequestSqlGuardsCode()}
-const processFilters = (filters, conditions, queryParams, paramIndex) => {
+const processFilters = (filters, conditions, queryParams, paramIndex, onLocalizedMatch) => {
   if (!filters) return paramIndex
   
   const filterTree = normalizeFilterTree(safeJSONParse(filters))
@@ -217,7 +217,7 @@ const processFilters = (filters, conditions, queryParams, paramIndex) => {
     const localizedClause = localizedEqualityClause(field, operand, value, (param) => {
       queryParams.push(param)
       return '$' + paramIndex++
-    })
+    }, onLocalizedMatch)
     if (localizedClause !== null) return localizedClause
     assertRequestColumn(field, 'filter field')
     
@@ -429,7 +429,14 @@ ${generateReadGuardCall(tableName, 'req.query && req.query.rawQuery')}
       }
     }
     
-    paramIndex = processFilters(filters, conditions, queryParams, paramIndex)
+    // An address matched in every language reads the row it names in the
+    // request's language first - see localizedMatchRank.
+    const localizedMatchRanks = []
+    paramIndex = processFilters(filters, conditions, queryParams, paramIndex, (field, param) => {
+      const rank = localizedMatchRank(field, param, requestLocale)
+      if (rank) localizedMatchRanks.push(rank)
+    })
+    const matchOrder = localizedMatchRanks.join(', ')
     if (__rowPolicy) conditions.push('(' + __rowPolicy.predicate + ')')
     
     // A search's worked-out texts stay out of the rows: only the table's own columns.
@@ -459,8 +466,11 @@ ${generateReadGuardCall(tableName, 'req.query && req.query.rawQuery')}
 
         if (orderClauses.length > 0) {
           // The row's own key last, so equal rows can't repeat across pages
-          // or vanish between them.
-          const tiebreak = rowOrderTiebreak(valid.map((sort) => sort.field), orderOf(valid[valid.length - 1]))
+          // or vanish between them. A requested order stays first; the
+          // address match only settles its ties.
+          const tiebreak =
+            (matchOrder ? ', ' + matchOrder : '') +
+            rowOrderTiebreak(valid.map((sort) => sort.field), orderOf(valid[valid.length - 1]))
           orderBySql = \` ORDER BY \${searchOrder}\${orderClauses.join(', ')}\${tiebreak}\`
           plainOrderBySql = \` ORDER BY \${searchOrder}\${plainClauses.join(', ')}\${tiebreak}\`
         }
@@ -468,12 +478,13 @@ ${generateReadGuardCall(tableName, 'req.query && req.query.rawQuery')}
     } else if (sortBy) {
       assertRequestColumn(sortBy, 'sort field')
       const sortByDirection = (sortOrder || '').toUpperCase().startsWith('DESC') ? 'DESC' : 'ASC'
-      const tiebreak = rowOrderTiebreak([sortBy], sortByDirection)
+      const tiebreak = (matchOrder ? ', ' + matchOrder : '') + rowOrderTiebreak([sortBy], sortByDirection)
       orderBySql = \` ORDER BY \${searchOrder}\${localizedSortFieldSql(sortBy, requestLocale) || sortBy} \${sortByDirection}${SORT_NULLS_LAST_SQL}\${tiebreak}\`
       plainOrderBySql = \` ORDER BY \${searchOrder}\${sortBy} \${sortByDirection}\${tiebreak}\`
     }
-    if (!orderBySql && searchRank) {
-      orderBySql = plainOrderBySql = ' ORDER BY ' + searchRank + rowOrderTiebreak([], 'ASC')
+    if (!orderBySql && (searchRank || matchOrder)) {
+      orderBySql = plainOrderBySql =
+        ' ORDER BY ' + [searchRank, matchOrder].filter(Boolean).join(', ') + rowOrderTiebreak([], 'ASC')
     }
     const usedRewrittenSort = orderBySql !== plainOrderBySql
 

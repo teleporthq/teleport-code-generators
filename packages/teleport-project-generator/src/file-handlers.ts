@@ -394,14 +394,22 @@ const createHTMLEntryFileChunks = (
   return chunks
 }
 
-export const createEnvFiles = (env: Record<string, string>) => {
-  const envFileContent = Object.keys(env)
-    .map((key) => `${key}=${env[key]}`)
-    .join('\n')
+// A name dotenv reads as one, spaces around it included (dotenv trims them):
+// anything else (a line break, a space inside it) is left out.
+const ENV_VARIABLE_NAME = /^[^\S\r\n]*[\w.-]+[^\S\r\n]*$/
 
-  const envFileExampleContent = Object.keys(env)
-    .map((key) => `${key}=`)
-    .join('\n')
+// One variable per line: a value with a line break is written double-quoted,
+// the break as `\n` (dotenv turns it back), so it can never add a variable.
+const envFileValue = (value: unknown): string => {
+  const text = String(value)
+  return /[\r\n]/.test(text) ? `"${text.replace(/\r\n?/g, '\n').replace(/\n/g, '\\n')}"` : text
+}
+
+export const createEnvFiles = (env: Record<string, string>) => {
+  const names = Object.keys(env).filter((key) => ENV_VARIABLE_NAME.test(key))
+  const envFileContent = names.map((key) => `${key}=${envFileValue(env[key])}`).join('\n')
+
+  const envFileExampleContent = names.map((key) => `${key}=`).join('\n')
 
   return [
     {

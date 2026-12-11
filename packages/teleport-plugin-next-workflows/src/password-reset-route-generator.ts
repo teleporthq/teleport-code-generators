@@ -441,6 +441,9 @@ module.exports = async function handler(req, res) {
 /** The env var holding the project's own password pepper (provisioned at deploy). */
 export const AUTH_PEPPER_SECRET_ENV = 'AUTH_PEPPER_SECRET'
 
+/** The env var holding the pepper a rotation replaced (the deploy fills it; empty until then). */
+const AUTH_PEPPER_SECRET_PREVIOUS_ENV = 'AUTH_PEPPER_SECRET_PREVIOUS'
+
 /** The node type whose config carries the reset email (provider, sender, template, page). */
 export const REQUEST_PASSWORD_RESET_NODE_TYPE = 'account-request-password-reset'
 
@@ -486,6 +489,9 @@ const secretEnvNameOf = (value: unknown): string => {
  * deploy step fills with the project's own pepper (declared empty, never
  * random: a pepper that changed with every generation would lock every user
  * out, while an empty one means the old pepper — see utils/auth/hash-password).
+ * Beside it an empty `AUTH_PEPPER_SECRET_PREVIOUS=` line: the deploy step
+ * rotates the pepper only for a build that declares it, and writes the pepper
+ * it replaced there.
  */
 export const emitPasswordAuthFiles = (
   structure: ProjectPluginStructure,
@@ -544,6 +550,9 @@ export const emitPasswordAuthFiles = (
     uidl.globals.env = uidl.globals.env || {}
     if (typeof uidl.globals.env[AUTH_PEPPER_SECRET_ENV] !== 'string') {
       uidl.globals.env[AUTH_PEPPER_SECRET_ENV] = ''
+    }
+    if (typeof uidl.globals.env[AUTH_PEPPER_SECRET_PREVIOUS_ENV] !== 'string') {
+      uidl.globals.env[AUTH_PEPPER_SECRET_PREVIOUS_ENV] = ''
     }
   }
 }

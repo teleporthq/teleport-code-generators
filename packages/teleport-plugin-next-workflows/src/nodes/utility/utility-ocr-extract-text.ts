@@ -1,4 +1,5 @@
 import { NodeHandlerGenerator, handlerToString } from '../types'
+import { withPublicFetch } from '../general/public-fetch-code'
 
 async function utility_ocr_extract_text(config: any, context: Record<string, unknown>) {
   const imageUrl = config.imageUrl || ''
@@ -19,14 +20,26 @@ async function utility_ocr_extract_text(config: any, context: Record<string, unk
       typeof __non_webpack_require__ !== 'undefined' ? __non_webpack_require__ : require
     const Tesseract = __nodeRequire('tesseract.js')
 
-    let source: string
+    let source: any
     if (imageBase64) {
-      source = imageBase64
-      if (source.indexOf('data:') !== 0 && source.indexOf(',') === -1) {
-        source = 'data:image/png;base64,' + source
+      source = String(imageBase64)
+      // Always a data URL: any other string is a URL or a file path to the library.
+      if (source.indexOf('data:') !== 0) {
+        source = 'data:image/png;base64,' + source.split(',').pop()
       }
     } else {
-      source = imageUrl
+      // The image is read here, from a public address only (the URL may come
+      // from the visitor), and handed over as bytes: given a string, the OCR
+      // library fetches any URL and reads any local file path itself.
+      const response = await __tqPublicFetch(imageUrl)
+      if (!response.ok) {
+        return {
+          text: null,
+          confidence: 0,
+          error: 'Failed to fetch image: HTTP ' + response.status,
+        }
+      }
+      source = (globalThis as any).Buffer.from(await response.arrayBuffer())
     }
 
     const ocrOpts: Record<string, any> = {}
@@ -76,6 +89,6 @@ export const utilityOcrExtractText: NodeHandlerGenerator = {
     'tesseract.js': '^4.1.0',
   },
   generateHandler(): string {
-    return handlerToString(utility_ocr_extract_text)
+    return withPublicFetch(handlerToString(utility_ocr_extract_text))
   },
 }

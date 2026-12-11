@@ -1,3 +1,4 @@
+import { AuthorCodeShadow } from '@teleporthq/teleport-shared'
 import {
   generateCollectionPathHelperCode,
   generateDateFormatterCode,
@@ -57,13 +58,18 @@ ${generateFilterTreeHelpersCode()}
 
 ${generateCollectionPathHelperCode()}
 
+// The source's code reads \`process\`, \`globalThis\` and \`global\` from this
+// shadow (teleport-shared author-code-shadow.ts): no platform secret.
+${AuthorCodeShadow.generateAuthorCodeShadowSource()}
+
 export default async function handler(req, res) {
   try {
     const { limit, offset, page, perPage, query, queryColumns, sortBy, sortOrder, filters, sorts, collectionPath, itemsPath } = req.query
     
     const code = ${JSON.stringify(jsConfig.code)}
-    const executeCode = new Function('return ' + code)
-    let data = resolveCollectionPath(executeCode(), collectionPath)
+    const shadow = __tqAuthorShadow([])
+    const executeCode = new Function(...shadow.names, 'return ' + code)
+    let data = resolveCollectionPath(executeCode(...shadow.values), collectionPath)
     const itemsEnvelope = openItemsEnvelope(data, itemsPath)
     if (itemsEnvelope) {
       data = itemsEnvelope.items

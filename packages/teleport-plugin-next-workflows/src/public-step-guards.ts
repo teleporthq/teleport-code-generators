@@ -234,7 +234,11 @@ const workflowAccess = (workflow: WorkflowLike, staffRoles: Set<string>): RouteA
   if (triggerType === 'event-cron-triggered') {
     return 'server'
   }
-  // A webhook route is the trigger's own: guarded only when it checks a signature.
+  // A webhook route is the trigger's own: guarded when it checks a signature.
+  // A "custom" check counts here too, as it always has: the author verifies the
+  // request in the workflow itself, and refusing it would stop sites that
+  // publish today from publishing. The route still treats it as unverified for
+  // its email and SMS sends (`isVerifiedWebhookConfig`).
   if (triggerType === 'event-webhook-received' && workflow.webhookConfig) {
     return isPaymentWebhookConfig(workflow.webhookConfig) ||
       workflow.webhookConfig.verifySignature === true

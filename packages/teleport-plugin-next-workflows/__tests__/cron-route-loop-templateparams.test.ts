@@ -158,7 +158,7 @@ describe('generateCronAPIRoute — loop + templateParams support', () => {
   })
 
   it('emits a self-contained cron handler with the schedule + success response', () => {
-    expect(route).toContain("schedule: '0 * * * *'")
+    expect(route).toContain('schedule: "0 * * * *"')
     expect(route).toContain('res.status(200).json({ success: true')
   })
 })

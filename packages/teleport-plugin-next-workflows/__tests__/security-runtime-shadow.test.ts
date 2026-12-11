@@ -10,7 +10,9 @@ import {
 
 const SITE_SECRETS = [
   'NEXTAUTH_SECRET',
+  'NEXTAUTH_SECRET_PREVIOUS',
   'AUTH_PEPPER_SECRET',
+  'AUTH_PEPPER_SECRET_PREVIOUS',
   'VERCEL_AUTOMATION_BYPASS_SECRET',
   'TQ_CACHE_SECRET',
 ]
@@ -200,7 +202,7 @@ describe('assertWorkflowsAreSecure (codegen gate)', () => {
     }
   })
 
-  it('PROTECTED_ENV_NAMES contains exactly the 17 documented secrets', () => {
+  it('PROTECTED_ENV_NAMES contains exactly the 19 documented secrets', () => {
     expect([...PROTECTED_ENV_NAMES].sort()).toEqual(
       [
         'PDF_SERVICE_API_KEY',
@@ -214,7 +216,9 @@ describe('assertWorkflowsAreSecure (codegen gate)', () => {
         'TELEPORT_DB_CONNECTION_STRING',
         'TELEPORT_PROJECT_TOKEN',
         'NEXTAUTH_SECRET',
+        'NEXTAUTH_SECRET_PREVIOUS',
         'AUTH_PEPPER_SECRET',
+        'AUTH_PEPPER_SECRET_PREVIOUS',
         'VERCEL_AUTOMATION_BYPASS_SECRET',
         'TQ_CACHE_SECRET',
         // The site's newsletter service key and the services worker's address
@@ -408,7 +412,8 @@ describe('general-custom-js handler — runtime process shadow', () => {
     const code = `function customHandler(){
       var names = ${JSON.stringify(SITE_SECRETS)};
       return {
-        dotted: [process.env.NEXTAUTH_SECRET, process.env.AUTH_PEPPER_SECRET,
+        dotted: [process.env.NEXTAUTH_SECRET, process.env.NEXTAUTH_SECRET_PREVIOUS,
+          process.env.AUTH_PEPPER_SECRET, process.env.AUTH_PEPPER_SECRET_PREVIOUS,
           process.env.VERCEL_AUTOMATION_BYPASS_SECRET, process.env.TQ_CACHE_SECRET],
         bracketed: names.map(function (n) { return process.env[n]; }),
         viaGlobal: names.map(function (n) { return globalThis.process.env[n]; }),

@@ -122,6 +122,34 @@ describe('deleting an account with a password', () => {
     expect(wrong.status).toBe(403)
   })
 
+  it('still checks with the pepper a rotation replaced, as sign-in does', async () => {
+    const env = {
+      AUTH_PEPPER: 'pepper-1',
+      AUTH_PEPPER_SECRET: 'secret-2',
+      AUTH_PEPPER_SECRET_PREVIOUS: 'secret-1',
+    }
+    const statusFor = async (pepper: string, runEnv: Record<string, string>) =>
+      (
+        await runAccountDeleteRoute({
+          userRow: userRow(storedHashOf(PASSWORD, pepper)),
+          tables: TABLES,
+          requestBody: { password: PASSWORD },
+          env: runEnv,
+        })
+      ).status
+
+    // Not signed in since the rotation: the hash is still on the replaced pepper.
+    expect(await statusFor('secret-1', env)).toBe(200)
+    expect(await statusFor('secret-2', env)).toBe(200)
+    expect(await statusFor('pepper-1', env)).toBe(200)
+    // Without the previous pepper, or with an unresolved placeholder for it.
+    expect(await statusFor('secret-1', { ...env, AUTH_PEPPER_SECRET_PREVIOUS: '' })).toBe(403)
+    const placeholder = 'teleporthq.secrets.AUTH_PEPPER_SECRET_PREVIOUS'
+    expect(await statusFor(placeholder, { ...env, AUTH_PEPPER_SECRET_PREVIOUS: placeholder })).toBe(
+      403
+    )
+  })
+
   it('takes an unresolved secret placeholder for no secret', async () => {
     const run = await runAccountDeleteRoute({
       userRow: userRow(storedHashOf(PASSWORD, 'pepper-1')),

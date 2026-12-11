@@ -72,7 +72,13 @@ function loadRoute(options: { configured?: boolean; shown?: string[] } = {}) {
 
 async function post(
   handler: (req: any, res: any) => Promise<void>,
-  params: { files: unknown; session?: object | null; site?: string; method?: string }
+  params: {
+    files: unknown
+    session?: object | null
+    site?: string
+    method?: string
+    headers?: Record<string, string>
+  }
 ) {
   const answer = { status: 0, json: null as any }
   const res = {
@@ -89,7 +95,10 @@ async function post(
   await handler(
     {
       method: params.method ?? 'POST',
-      headers: { 'sec-fetch-site': params.site ?? 'same-origin', host: 'site.example' },
+      headers: params.headers ?? {
+        'sec-fetch-site': params.site ?? 'same-origin',
+        host: 'site.example',
+      },
       body: { files: params.files },
       session: params.session === undefined ? { id: 'member-1' } : params.session,
     },
@@ -127,6 +136,29 @@ describe('the forum pictures route', () => {
 
     const read = loadRoute()
     expect((await post(read.handler, { files: [FORUM_PICTURE], method: 'GET' })).status).toBe(405)
+  })
+
+  it('tells the site’s own pages from a sibling site by the page’s Origin, on every host the site answers on', async () => {
+    // A browser that sends no Sec-Fetch-Site still names the page's origin.
+    const sibling = loadRoute()
+    const refused = await post(sibling.handler, {
+      files: [FORUM_PICTURE],
+      headers: { origin: 'https://evil.teleporthq.app', host: 'site.teleporthq.app' },
+    })
+    expect(refused.status).toBe(403)
+    expect(sibling.calls).toEqual([])
+
+    // The site on a custom domain, which the proxy names in X-Forwarded-Host.
+    const custom = loadRoute()
+    const taken = await post(custom.handler, {
+      files: [FORUM_PICTURE],
+      headers: {
+        origin: 'https://www.site.example',
+        host: 'site-x1.vercel.app',
+        'x-forwarded-host': 'www.site.example',
+      },
+    })
+    expect(taken.json).toEqual({ success: true, deleted: 1 })
   })
 
   it('answers that nothing was removed when storage is not configured or nothing is named', async () => {

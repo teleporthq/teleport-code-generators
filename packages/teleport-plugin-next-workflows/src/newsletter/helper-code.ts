@@ -64,6 +64,10 @@ const RELATIVE_PREFIX = '../..'
  * never expires. No app secret: nothing is signed and nothing verifies. The
  * links carry the token in the `t` query parameter of the site's confirm and
  * unsubscribe pages.
+ *
+ * After the deploy step rotates the app secret, the site also verifies (never
+ * signs) with the key derived the same way from `NEXTAUTH_SECRET_PREVIOUS`, so
+ * the links in emails already sent still open.
  */
 export const newsletterTokenSpec = {
   keyLabel: 'teleport-newsletter:v1',
@@ -443,6 +447,20 @@ function newsletterTokenKey() {
   return __tokenKeyCache.key;
 }
 
+// The key before the deploy step rotated the app secret, or null: the links in
+// emails already sent were signed with it and still open. Nothing new is
+// signed with it.
+var __previousTokenKeyCache = { secret: null, key: null };
+
+function previousNewsletterTokenKey() {
+  var secret = process.env.NEXTAUTH_SECRET_PREVIOUS || '';
+  if (!secret || secret.indexOf('teleporthq.secrets.') === 0 || secret === (process.env.NEXTAUTH_SECRET || '')) { return null; }
+  if (__previousTokenKeyCache.secret !== secret) {
+    __previousTokenKeyCache = { secret: secret, key: crypto.createHmac('sha256', secret).update(TOKEN_KEY_LABEL).digest() };
+  }
+  return __previousTokenKeyCache.key;
+}
+
 function toBase64Url(buffer) {
   return buffer.toString('base64').replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
 }
@@ -479,7 +497,13 @@ function verifyNewsletterToken(token, purpose) {
   var mac = fromBase64Url(parts[1]);
   if (!payload || !mac || mac.length !== 32) { return null; }
   var expected = crypto.createHmac('sha256', key).update(payload).digest();
-  if (!crypto.timingSafeEqual(mac, expected)) { return null; }
+  // Under the current key or the previous one; both are always compared.
+  var previousKey = previousNewsletterTokenKey();
+  var matchesCurrent = crypto.timingSafeEqual(mac, expected);
+  var matchesPrevious = previousKey
+    ? crypto.timingSafeEqual(mac, crypto.createHmac('sha256', previousKey).update(payload).digest())
+    : false;
+  if (!matchesCurrent && !matchesPrevious) { return null; }
   var text = payload.toString('utf8');
   var last = text.lastIndexOf('|');
   var middle = last > 0 ? text.lastIndexOf('|', last - 1) : -1;

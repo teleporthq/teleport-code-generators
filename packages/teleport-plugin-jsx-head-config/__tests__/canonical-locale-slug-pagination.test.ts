@@ -89,23 +89,26 @@ describe('hreflang with a slug per locale', () => {
       i18n
     )
     expect(code).toContain(
-      `hrefLang="ro" href={\`https://acme.example/ro/blog/\${props?.blogPost?.slugByLocale?.["ro"] ?? router.query.slug}\`}`
+      `hrefLang="ro" href={\`https://acme.example/ro/blog/\${props?.blogPost?.slugByLocale?.["ro"] ?? props?.tqLocaleParams?.["ro"]?.slug ?? router.query.slug}\`}`
     )
     expect(code).toContain(
-      `hrefLang="en" href={\`https://acme.example/blog/\${props?.blogPost?.slugByLocale?.["en"] ?? router.query.slug}\`}`
+      `hrefLang="en" href={\`https://acme.example/blog/\${props?.blogPost?.slugByLocale?.["en"] ?? props?.tqLocaleParams?.["en"]?.slug ?? router.query.slug}\`}`
     )
     expect(code).toContain(
-      `hrefLang="x-default" href={\`https://acme.example/blog/\${props?.blogPost?.slugByLocale?.["en"] ?? router.query.slug}\`}`
+      `hrefLang="x-default" href={\`https://acme.example/blog/\${props?.blogPost?.slugByLocale?.["en"] ?? props?.tqLocaleParams?.["en"]?.slug ?? router.query.slug}\`}`
     )
   })
 
-  it('keeps the route parameter alone for a page without localized values', async () => {
+  it('reads the page’s own address in each language, then the route parameter, for a page without localized values', async () => {
     const code = await runPlugin(
       { assets: [{ type: 'canonical', path: 'https://acme.example/blog/[slug]' }] },
       i18n
     )
     expect(code).toContain(
-      `hrefLang="ro" href={\`https://acme.example/ro/blog/\${router.query.slug}\`}`
+      `hrefLang="ro" href={\`https://acme.example/ro/blog/\${props?.tqLocaleParams?.["ro"]?.slug ?? router.query.slug}\`}`
+    )
+    expect(code).toContain(
+      `hrefLang="x-default" href={\`https://acme.example/blog/\${props?.tqLocaleParams?.["en"]?.slug ?? router.query.slug}\`}`
     )
   })
 })

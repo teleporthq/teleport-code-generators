@@ -32,8 +32,13 @@ import {
   UIDLRawValue,
 } from '@teleporthq/teleport-types'
 import { join } from 'path'
-import { HASTBuilders, HASTUtils, ASTUtils } from '@teleporthq/teleport-plugin-common'
-import { GenericUtils, StringUtils, UIDLUtils } from '@teleporthq/teleport-shared'
+import {
+  HASTBuilders,
+  HASTUtils,
+  ASTUtils,
+  isRichContentElement,
+} from '@teleporthq/teleport-plugin-common'
+import { GenericUtils, StateBindings, StringUtils, UIDLUtils } from '@teleporthq/teleport-shared'
 import { staticNode } from '@teleporthq/teleport-uidl-builders'
 import { createCSSPlugin } from '@teleporthq/teleport-plugin-css'
 import { generateUniqueKeys, createNodesLookup } from '@teleporthq/teleport-uidl-resolver'
@@ -895,6 +900,16 @@ const generateElementNode: NodeToHTML<
     }
   }
 
+  // A rich text or markdown block shows its markup as its content, not as an
+  // `html` attribute nothing reads. A bound one shows its fallback, as the
+  // JSX export does before its value arrives; a static page has no value.
+  const { html: richContent, ...elementAttrs } = attrs
+  const showsRichContent = richContent?.type === 'raw' && isRichContentElement(node.content)
+  if (showsRichContent) {
+    const { fallback, content: markup } = richContent as UIDLRawValue
+    HASTUtils.addTextNode(elementNode, String(fallback || markup || ''))
+  }
+
   if (Object.keys(referencedStyles).length > 0) {
     Object.keys(referencedStyles).forEach((styleRef) => {
       const refStyle = referencedStyles[styleRef]
@@ -917,7 +932,7 @@ const generateElementNode: NodeToHTML<
   handleAttributes(
     elementType,
     elementNode,
-    attrs,
+    showsRichContent ? elementAttrs : attrs,
     propDefinitions,
     stateDefinitions,
     structure.options.projectRouteDefinition,
@@ -1245,6 +1260,8 @@ const generateComponentContent = async (
     chunkName: componentClone.name,
     staticPropReferences: true,
     standaloneHtmlComponents,
+    // The page's own elements are weighed this way too (component-generator-html).
+    doubleElementClass: true,
   })
 
   const initialStructure: ComponentStructure = {
@@ -1457,6 +1474,15 @@ const handleAttributes = (
   options: GeneratorOptions,
   currentIndex?: number
 ) => {
+  /*
+    The printer wraps an attribute value in double quotes and escapes nothing:
+    a `"` inside it ends the attribute and the rest of the value is read as the
+    tag's own text. Every value is escaped on the way in, except a static
+    string, which `StringUtils.encode` has escaped already.
+  */
+  const addAttribute = (key: string, value: string) =>
+    HASTUtils.addAttributeToNode(htmlNode, key, StateBindings.escapeAttributeValue(value))
+
   for (const attrKey of Object.keys(attrs)) {
     const attrValue = attrs[attrKey]
     const { type, content } = attrValue
@@ -1488,7 +1514,7 @@ const handleAttributes = (
             targetLink === '/' ? 'index' : targetLink
           )
 
-          HASTUtils.addAttributeToNode(htmlNode, attrKey, `${localPrefix}.html`)
+          addAttribute(attrKey, `${localPrefix}.html`)
           break
         }
 
@@ -1542,7 +1568,7 @@ const handleAttributes = (
           const resolvedText = translation
             ? resolveTranslationText(translation)
             : `[locale: ${content.id}]`
-          HASTUtils.addAttributeToNode(htmlNode, attrKey, resolvedText)
+          addAttribute(attrKey, resolvedText)
           break
         }
 
@@ -1550,7 +1576,7 @@ const handleAttributes = (
           content.referenceType === 'global' ||
           (content.referenceType as string) === 'globalState'
         ) {
-          HASTUtils.addAttributeToNode(htmlNode, attrKey, `[global: ${content.id}]`)
+          addAttribute(attrKey, `[global: ${content.id}]`)
           break
         }
 
@@ -1577,17 +1603,17 @@ const handleAttributes = (
             GenericUtils.localRelativePath(join(...outputOptions.folderPath), './'),
             extractedValue
           )
-          HASTUtils.addAttributeToNode(htmlNode, attrKey, path)
+          addAttribute(attrKey, path)
           break
         }
 
-        HASTUtils.addAttributeToNode(htmlNode, attrKey, extractedValue)
+        addAttribute(attrKey, extractedValue)
         break
       }
 
       case 'raw': {
         const rawAttr = attrValue as UIDLRawValue
-        HASTUtils.addAttributeToNode(htmlNode, attrKey, rawAttr.fallback || rawAttr.content)
+        addAttribute(attrKey, String(rawAttr.fallback || rawAttr.content))
         break
       }
 
@@ -1597,7 +1623,7 @@ const handleAttributes = (
 
         // A repeated element's iteration number, as a repeated tab trigger's `data-tab-index`.
         if (!prop && content === 'index' && typeof currentIndex === 'number') {
-          HASTUtils.addAttributeToNode(htmlNode, attrKey, String(currentIndex))
+          addAttribute(attrKey, String(currentIndex))
           break
         }
 
@@ -1613,7 +1639,7 @@ const handleAttributes = (
         if (!value) {
           break
         }
-        HASTUtils.addAttributeToNode(htmlNode, attrKey, String(value))
+        addAttribute(attrKey, String(value))
         break
       }
 

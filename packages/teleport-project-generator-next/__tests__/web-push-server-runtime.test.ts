@@ -489,6 +489,44 @@ describe('/api/push/subscriptions', () => {
     expect(withOrigin.statusCode).toBe(403)
   })
 
+  it('refuses a sibling site on the shared hosting domain, and takes the site on every host it answers on', async () => {
+    const save = (headers: Record<string, string>, env: Record<string, string> = {}) =>
+      callRoute(
+        'subscriptions',
+        {
+          method: 'POST',
+          headers,
+          body: { subscription: subscription(), applicationServerKey: PUBLIC_KEY },
+        },
+        { env: pushEnv(env) }
+      )
+    // A page of another site on the same parent domain: its Origin names it.
+    const sibling = await save({
+      origin: 'https://evil.teleporthq.app',
+      host: 'shop.teleporthq.app',
+    })
+    expect(sibling.statusCode).toBe(403)
+    const nullOrigin = await save({ origin: 'null', host: 'shop.teleporthq.app' })
+    expect(nullOrigin.statusCode).toBe(403)
+
+    // The site's own pages, from a browser that sends no Sec-Fetch-Site: on
+    // its Vercel host, on a custom domain the proxy names in X-Forwarded-Host,
+    // and on the address the deployment configured.
+    const own = await save({ origin: 'https://shop.teleporthq.app', host: 'shop.teleporthq.app' })
+    expect(own.statusCode).toBe(200)
+    const custom = await save({
+      origin: 'https://www.shop.example',
+      host: 'shop-x1.vercel.app',
+      'x-forwarded-host': 'www.shop.example',
+    })
+    expect(custom.statusCode).toBe(200)
+    const configured = await save(
+      { origin: 'https://shop.example', host: 'internal:3000' },
+      { NEXTAUTH_URL: 'https://shop.example' }
+    )
+    expect(configured.statusCode).toBe(200)
+  })
+
   it('refuses an invalid subscription and any other method', async () => {
     const invalid = await callRoute(
       'subscriptions',

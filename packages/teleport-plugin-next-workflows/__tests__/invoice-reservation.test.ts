@@ -15,6 +15,9 @@ import {
 
 type Row = Record<string, unknown>
 
+// The route with its signed key: `<expiry seconds>.<base64url HMAC-SHA256>`.
+const SIGNED_LINK = /^\/api\/invoices\/inv-1\/pdf\?access=[0-9]+\.[A-Za-z0-9_-]{43}$/
+
 const SETTINGS = {
   invoicePrefix: 'INV-',
   defaultTaxRate: 0,
@@ -126,6 +129,9 @@ describe('/api/invoices/generate — one invoice per order, one number per invoi
   })
 
   it('returns the invoice the order already has, without rendering or storing another', async () => {
+    // An older invoice may still hold a public storage address: the answer
+    // names the store's protected route instead, with the signed key that
+    // opens it without a sign-in.
     const result = await run(() => ({
       invoice: {
         id: 'inv-1',
@@ -143,8 +149,8 @@ describe('/api/invoices/generate — one invoice per order, one number per invoi
       alreadyIssued: true,
       invoiceId: 'inv-1',
       invoiceNumber: 'INV-0001',
-      storageUrl: 'https://cdn.test/INV-0001.pdf',
-      pdfUrl: 'https://cdn.test/INV-0001.pdf',
+      storageUrl: expect.stringMatching(SIGNED_LINK),
+      pdfUrl: expect.stringMatching(SIGNED_LINK),
       total: 96,
       currency: 'USD',
     })
@@ -152,15 +158,16 @@ describe('/api/invoices/generate — one invoice per order, one number per invoi
     expect(result.stored).toEqual([])
   })
 
-  it('names no storage URL for an invoice only the database serves', async () => {
+  it('names the signed route for an invoice only the database serves', async () => {
     const result = await run(() => ({
       invoice: { id: 'inv-1', invoice_number: 'INV-0001', pdf_size_bytes: 2048, pdf_url: null },
       created: false,
     }))
     expect(result.payload).toMatchObject({
-      storageUrl: '',
-      pdfUrl: '/api/invoices/inv-1/pdf',
+      storageUrl: expect.stringMatching(SIGNED_LINK),
+      pdfUrl: expect.stringMatching(SIGNED_LINK),
     })
+    expect(result.payload.pdfUrl).toBe(result.payload.storageUrl)
   })
 
   it('refuses while another request is still rendering the same invoice', async () => {

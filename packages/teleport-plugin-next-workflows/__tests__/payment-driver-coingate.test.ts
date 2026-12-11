@@ -244,6 +244,49 @@ describe('CoinGate driver — callbacks', () => {
     )
   })
 
+  it('accepts the token of an invoice opened before the deploy step rotated NEXTAUTH_SECRET, and issues with the new one', async () => {
+    const rotated = { ...ENV, NEXTAUTH_SECRET: 'rotated-secret', COINGATE_API_TOKEN: 'token-2' }
+    await withEnv({ ...rotated, NEXTAUTH_SECRET_PREVIOUS: ENV.NEXTAUTH_SECRET }, () =>
+      withFetch(
+        (call) =>
+          call.url.endsWith('/auth/test')
+            ? { status: 200, body: {} }
+            : { status: 200, body: fetched },
+        async () => {
+          expect(
+            await coingate.verifyWebhook({
+              body: {
+                id: '538',
+                order_id: 'order-9',
+                status: 'paid',
+                token: expectedToken('order-9'),
+              },
+            })
+          ).toEqual({ ok: true, body: fetched })
+        }
+      )
+    )
+    // The unresolved reference of the previous secret is not a key.
+    const placeholder = 'teleporthq.secrets.NEXTAUTH_SECRET_PREVIOUS'
+    const keyedOnPlaceholder = crypto
+      .createHmac('sha256', placeholder)
+      .update('coingate-callback:order-9')
+      .digest('hex')
+      .slice(0, 40)
+    await withEnv({ ...rotated, NEXTAUTH_SECRET_PREVIOUS: placeholder }, () =>
+      withFetch(
+        () => ({ status: 200, body: fetched }),
+        async () => {
+          for (const token of [keyedOnPlaceholder, expectedToken('order-9')]) {
+            expect(
+              (await coingate.verifyWebhook({ body: { id: '538', order_id: 'order-9', token } })).ok
+            ).toBe(false)
+          }
+        }
+      )
+    )
+  })
+
   it('verifies a refund callback, which carries no token, by reading the order and its refunds back', async () => {
     // CoinGate's documented refund callback: its own refund and order ids, no token.
     const refundCallback = {

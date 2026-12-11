@@ -576,8 +576,9 @@ export const pageReadsAsStore = (
  *    secret but runs SQL it did not write (the AI data-query node): trusted to
  *    run raw SQL, never trusted with the protected tables.
  *  - `__taBrowserIsReadOnly(req)` — true for every caller that is not the
- *    app's own server: a browser reads through the structured routes only — no
- *    raw SQL, no writes — whether or not the app was deployed with its secret.
+ *    app's own server code: a browser reads through the structured routes
+ *    only — no raw SQL, no writes. Without the app secret no caller from the
+ *    network can be the server's, so the guard fails closed.
  *  - `__taNormalizeTable(name)` — the bare table a spelling names.
  *  - `__taSqlMentionsTable(sql, table)` — the statement names the table as an
  *    identifier (bare, double-quoted or schema-qualified; comments and string
@@ -693,10 +694,10 @@ function __taIsVisitorView(req) {
 // Generated browser code reads through the structured routes and never sends
 // SQL or a write of its own — every data node runs server-side and presents
 // the secret. So anything else a browser sends is refused whole: no statement
-// scan has to be right about it. Every app with server routes is generated
-// with a secret; one deployed without it has no server caller that can prove
-// itself, so it serves structured reads only, like the rest of the runtime
-// that verifies nothing without one.
+// scan has to be right about it. An app running without its secret (published
+// before every app carried one, or a download run without its .env) cannot
+// tell its server code from a browser, so every caller from the network reads
+// only there too: it fails closed, never open.
 function __taBrowserIsReadOnly(req) {
   return !__taIsInternalRequest(req) && !__taIsRestrictedRequest(req);
 }

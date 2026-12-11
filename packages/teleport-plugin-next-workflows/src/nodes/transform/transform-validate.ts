@@ -4,6 +4,8 @@ async function transform_validate(config: any, context: Record<string, unknown>)
   const input = config.input || {}
   const rules = config.rules || []
   const stopOnFirstError = config.stopOnFirstError || false
+  // A pattern longer than this fails its rule without being compiled.
+  const maxPatternLength = 1000
   const errors = []
 
   try {
@@ -41,7 +43,10 @@ async function transform_validate(config: any, context: Record<string, unknown>)
           valid = numVal >= Number(rule.min) && numVal <= Number(rule.max)
           break
         case 'pattern':
-          valid = typeof fieldValue === 'string' && new RegExp(rule.pattern).test(fieldValue)
+          valid =
+            typeof fieldValue === 'string' &&
+            String(rule.pattern).length <= maxPatternLength &&
+            new RegExp(rule.pattern).test(fieldValue)
           break
         case 'type':
           valid = typeof fieldValue === rule.value

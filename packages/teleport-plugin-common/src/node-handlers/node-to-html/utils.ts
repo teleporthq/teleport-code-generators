@@ -15,6 +15,7 @@ import {
 } from '@teleporthq/teleport-types'
 import { HTMLTemplateGenerationParams, HTMLTemplateSyntax } from './types'
 import { createHTMLNode } from '../../builders/hast-builders'
+import { isRichContentElement } from '../../utils/rich-content'
 import generateElementNode from '../node-to-html'
 
 export const handleAttribute = (
@@ -44,6 +45,10 @@ export const handleAttribute = (
       const rawValue = attrValue as UIDLRawValue
       if (rawValue.dynamic) {
         applyDynamicHtmlDirective(htmlNode, rawValue, params, templateSyntax, node)
+        break
+      }
+      if (attrKey === 'html' && isRichContentElement(node.content)) {
+        applyStaticHtmlDirective(htmlNode, rawValue, params, templateSyntax)
         break
       }
       hastUtils.addAttributeToNode(htmlNode, attrKey, attrValue.content.toString())
@@ -354,6 +359,27 @@ const stringifyConditionalExpression = (
   }
 
   return `${identifier} ${operation} ${value}`
+}
+
+/**
+ * A rich text or markdown block's own markup, shown as the element's content:
+ * `v-html` / `[innerHTML]` reading a data field, as a raw child gets in
+ * `generateRawHTMLNode`. The element keeps its tag. A bound one goes through
+ * `applyDynamicHtmlDirective` instead, as every bound `html` does.
+ */
+const applyStaticHtmlDirective = (
+  htmlNode: HastNode,
+  rawValue: UIDLRawValue,
+  params: HTMLTemplateGenerationParams,
+  templateSyntax: HTMLTemplateSyntax
+) => {
+  const dataObjName = `htmlContent${StringUtils.generateRandomString()}`
+  params.dataObject[dataObjName] = rawValue.content.toString()
+  hastUtils.addAttributeToNode(
+    htmlNode,
+    templateSyntax.domHTMLInjection || 'innerHTML',
+    dataObjName
+  )
 }
 
 const applyDynamicHtmlDirective = (

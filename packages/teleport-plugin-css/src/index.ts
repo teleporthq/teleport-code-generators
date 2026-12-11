@@ -647,7 +647,9 @@ const createCSSPlugin: ComponentPluginFactory<CSSPluginConfig> = (config) => {
         mediaStylesMap,
         (styleName: string) => {
           return StringUtils.camelCaseToDashCase(uidl.name + styleName)
-        }
+        },
+        // As heavy as the elements' own rules, so the order of the two decides.
+        { doubleClass: doubleElementClass }
       )
     }
 
@@ -900,6 +902,16 @@ const createCSSPlugin: ComponentPluginFactory<CSSPluginConfig> = (config) => {
         content: cssContent,
         linkAfter: [],
       })
+    }
+
+    if (cssMap.length === 0 && declareDependency === 'decorator' && componentDecoratorChunk) {
+      // A component with no rule of its own gets no CSS file, and its host
+      // element (`<app-card>`) must still draw no box: in a row or a grid the
+      // host would be the item instead of the component's root, which the
+      // editor and every other export lay out as the item.
+      // @ts-ignore
+      const decoratorParam = componentDecoratorChunk.content.expression.arguments[0]
+      ASTUtils.addPropertyToASTObject(decoratorParam, 'styles', [':host { display: contents; }'])
     }
 
     return structure

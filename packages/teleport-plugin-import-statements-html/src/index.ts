@@ -9,7 +9,11 @@ import {
   UIDLStaticValue,
 } from '@teleporthq/teleport-types'
 import { HASTBuilders, HASTUtils } from '@teleporthq/teleport-plugin-common'
-import { StringUtils } from '@teleporthq/teleport-shared'
+import { StateBindings, StringUtils } from '@teleporthq/teleport-shared'
+
+// The printer wraps a value in double quotes and escapes nothing.
+const addAttribute = (node: HastNode, key: string, value: string) =>
+  HASTUtils.addAttributeToNode(node, key, StateBindings.escapeAttributeValue(value))
 
 const getTranslation = (
   id: string,
@@ -81,13 +85,13 @@ export const createHTMLImportStatementsPlugin = () => {
       if (importJustPath) {
         if (importAlias?.endsWith('css') || path.endsWith('css')) {
           const linkTag = HASTBuilders.createHTMLNode('link')
-          HASTUtils.addAttributeToNode(linkTag, 'href', importAlias ?? path)
+          addAttribute(linkTag, 'href', importAlias ?? path)
           HASTUtils.addAttributeToNode(linkTag, 'rel', 'stylesheet')
           tags.push(linkTag)
         } else {
           const scriptTag = HASTBuilders.createHTMLNode('script')
           HASTUtils.addAttributeToNode(scriptTag, 'type', 'text/javascript')
-          HASTUtils.addAttributeToNode(scriptTag, 'src', importAlias ?? path)
+          addAttribute(scriptTag, 'src', importAlias ?? path)
           tags.push(scriptTag)
         }
       }
@@ -123,7 +127,7 @@ export const createHTMLImportStatementsPlugin = () => {
           Object.keys(meta).forEach((key) => {
             const value = meta[key]
             if (typeof value === 'string') {
-              HASTUtils.addAttributeToNode(metaTag, key, value)
+              addAttribute(metaTag, key, value)
               return
             }
             if (
@@ -133,7 +137,7 @@ export const createHTMLImportStatementsPlugin = () => {
             ) {
               const translation = getTranslation(value.content.id, structure.options)
               if (translation) {
-                HASTUtils.addAttributeToNode(metaTag, key, resolveTranslationText(translation))
+                addAttribute(metaTag, key, resolveTranslationText(translation))
                 return
               }
             }
@@ -150,7 +154,7 @@ export const createHTMLImportStatementsPlugin = () => {
           if (asset.type === 'canonical' && asset.path) {
             const linkTag = HASTBuilders.createHTMLNode('link')
             HASTUtils.addAttributeToNode(linkTag, 'rel', 'canonical')
-            HASTUtils.addAttributeToNode(linkTag, 'href', asset.path)
+            addAttribute(linkTag, 'href', asset.path)
             HASTUtils.addChildNode(htmlTag, linkTag)
           }
         })

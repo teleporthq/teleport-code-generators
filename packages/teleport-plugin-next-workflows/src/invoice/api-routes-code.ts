@@ -2,6 +2,7 @@ import { UIDLInvoiceSettings } from '@teleporthq/teleport-types'
 import { generateCommonJsSessionTokenResolverCode } from '../session-cookie-resolver'
 import { ROLE_OF_TOKEN_CODE } from '../workflow-auth-generator'
 import { SAME_ORIGIN_REQUEST_FUNCTION, SAME_ORIGIN_REQUEST_SOURCE } from '../same-origin-request'
+import { INVOICE_LINK_SIGNATURE_CODE } from './invoice-assembly-code'
 
 /**
  * The roles that act on invoices from a browser: the ones every generated
@@ -171,16 +172,18 @@ function sleepMs(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
-// The answer for an invoice the order already has: its number and its PDF.
+// The answer for an invoice the order already has: its number and its PDF,
+// through the store's protected route — never an older public address the row
+// may still hold — with its signed key, as the answer below.
 function issuedInvoiceAnswer(invoice, currency) {
-  var pdfUrl = invoice.pdf_url || ('/api/invoices/' + invoice.id + '/pdf');
+  var signedPath = invoiceAssembly.signedInvoicePath(invoice.id);
   return {
     success: true,
     alreadyIssued: true,
     invoiceId: invoice.id,
     invoiceNumber: invoice.invoice_number,
-    storageUrl: pdfUrl.indexOf('/api/invoices/') === 0 ? '' : pdfUrl,
-    pdfUrl: pdfUrl,
+    storageUrl: signedPath,
+    pdfUrl: signedPath || '/api/invoices/' + invoice.id + '/pdf',
     total: Number(invoice.total) || 0,
     currency: invoice.currency || currency,
   };
@@ -239,6 +242,8 @@ module.exports = async function handler(req, res) {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
+  // A page of another site never issues an invoice with an admin's session;
+  // this deployment's own server calls name no page and pass.
   if (!${SAME_ORIGIN_REQUEST_FUNCTION}(req)) {
     res.status(403).json({ success: false, error: 'Forbidden' });
     return;
@@ -367,6 +372,12 @@ ${
     console.info('[invoice] PDF generated: ' + pdfBuffer.length + ' bytes for ' + invoiceData.invoiceNumber);
 
     invoiceData.pdfUrl = '/api/invoices/' + invoiceData.id + '/pdf';
+    // The route with its signed key, which opens the PDF without a sign-in: the
+    // link the order and the invoice email carry, for a buyer who checked out
+    // as a guest. Empty without the app secret.
+    var signedPdfPath = invoiceAssembly.signedInvoicePath(invoiceData.id);
+    // The same link as a whole address, for the invoice email.
+    invoiceData.pdfLink = String(__baseUrl || '').replace(/\\/+$/, '') + (signedPdfPath || invoiceData.pdfUrl);
     // The PDF is written only on an invoice that has none, and the invoice's
     // first PDF is what its email is claimed by (see storeInvoicePdf). A
     // regeneration that gave a reserved invoice its PDF while this request
@@ -381,30 +392,15 @@ ${
     }
     console.info('[invoice] PDF stored — teleport_invoices.id=' + invoiceData.id + ', number=' + invoiceData.invoiceNumber + ', pdf_size_bytes=' + pdfBuffer.length + ', items=' + items.length + ' (accessible at ' + invoiceData.pdfUrl + ')');
 
+    // A private copy in runtime storage, when it is set up. The invoice keeps
+    // linking \`/api/invoices/<id>/pdf\` (stored with its PDF above), which
+    // serves the buyer, an admin, the store's server code or a signed link
+    // only; the payment webhook mirrors the signed link onto
+    // \`teleport_orders.invoice_pdf_url\`. The copy is remembered by its file id.
     var safeFileName = String(invoiceNumber || invoiceData.id).replace(/[^a-zA-Z0-9._-]/g, '_') + '.pdf';
     var uploadResult = await invoiceAssembly.uploadInvoicePdfToRuntimeStorage(pdfBuffer, safeFileName, __baseUrl);
-    var storageUrl = (uploadResult && uploadResult.storageUrl) || '';
-
-    // Persist the runtime-storage URL onto \`teleport_invoices.pdf_url\` once
-    // the upload succeeds. Before this, the row held the local fallback
-    // (\`/api/invoices/<id>/pdf\`) which was set when \`insertInvoice\` ran
-    // a few lines above. The fallback stays in place when storage is
-    // unconfigured or the upload errored, so the invoice is always viewable
-    // — either through runtime storage (public) or the DB fallback (auth).
-    // Pairs with the payment webhook, which mirrors the same authoritative
-    // URL onto \`teleport_orders.invoice_pdf_url\` so the order-details page
-    // and the invoice admin panel both surface the same link.
-    if (storageUrl) {
-      try {
-        await dataAccess.updateInvoice(invoiceData.id, { pdf_url: storageUrl });
-        invoiceData.pdfUrl = storageUrl;
-        console.info('[invoice] DB update OK — teleport_invoices.pdf_url=' + storageUrl + ' (id=' + invoiceData.id + ')');
-      } catch (updateErr) {
-        console.error('[invoice] DB update FAILED for pdf_url=' + storageUrl + ' (id=' + invoiceData.id + '): ' + (updateErr && updateErr.message));
-      }
+    if (uploadResult && uploadResult.fileId) {
       await invoiceAssembly.recordStoredInvoicePdfKey(invoiceData.id, uploadResult.fileId);
-    } else {
-      console.info('[invoice] Skipping pdf_url update — storage upload did not yield a URL; keeping DB fallback ' + invoiceData.pdfUrl);
     }
 
     // Mirror the invoice details onto the originating \`teleport_orders\`
@@ -428,12 +424,13 @@ ${
           var __client = new __pg.Client({ connectionString: __connStr, ssl: __connStr.indexOf('sslmode=require') !== -1 ? { rejectUnauthorized: false } : undefined });
           try {
             await __client.connect();
-            var __pdfUrl = storageUrl || invoiceData.pdfUrl || '';
+            var __pdfUrl = signedPdfPath || invoiceData.pdfUrl || '';
             await __client.query(
               "UPDATE teleport_orders SET invoice_id = COALESCE(invoice_id, $1), invoice_number = COALESCE(invoice_number, $2), invoice_pdf_url = COALESCE(NULLIF(invoice_pdf_url, ''), NULLIF($3, '')), updated_at = NOW() WHERE id = $4",
               [invoiceData.id, invoiceNumber, __pdfUrl, body.orderId]
             );
-            console.info('[invoice] teleport_orders mirror OK — orderId=' + body.orderId + ' invoiceNumber=' + invoiceNumber + ' invoice_pdf_url=' + (__pdfUrl || '(empty)'));
+            // The route without its signed key: a log line never carries one.
+            console.info('[invoice] teleport_orders mirror OK — orderId=' + body.orderId + ' invoiceNumber=' + invoiceNumber + ' invoice_pdf_url=' + (invoiceData.pdfUrl || '(empty)'));
           } finally {
             try { await __client.end(); } catch (_e) {}
           }
@@ -478,7 +475,7 @@ ${
     console.info('[invoice] === DONE — summary ===', {
       invoiceId: invoiceData.id,
       invoiceNumber: invoiceNumber,
-      storageUrl: storageUrl || '(empty — upload failed; see earlier log for reason)',
+      privateCopy: uploadResult && uploadResult.fileId ? 'stored' : '(none — see earlier log for reason)',
       persistedPdfUrl: invoiceData.pdfUrl,
       total: invoiceData.total,
       currency: currency,
@@ -495,17 +492,14 @@ ${
       success: true,
       invoiceId: invoiceData.id,
       invoiceNumber: invoiceNumber,
-      // Authoritative invoice URL — the URL the storage service returned after
-      // the upload. This is the value the payment webhook writes onto
-      // \`teleport_orders.invoice_pdf_url\`. Empty when runtime storage is
-      // not configured; the webhook guards with a non-empty check.
-      storageUrl: storageUrl || '',
-      // DB-served fallback for accessing the PDF when runtime storage is
-      // unavailable. The payment webhook does NOT persist this onto the
-      // order — if you want an external URL you have to configure runtime
-      // storage. Exposed here so admin UIs / tests can still view the PDF
-      // in dev.
-      pdfUrl: invoiceData.pdfUrl,
+      // The link a buyer opens without signing in, as the public address was
+      // before: the route with its signed key (empty without the app secret).
+      // The payment webhooks read it first and write it onto
+      // \`teleport_orders.invoice_pdf_url\`.
+      storageUrl: signedPdfPath,
+      // The same link, else the plain route (\`/api/invoices/<id>/pdf\`, which
+      // asks for a sign-in): what the payment workflow writes onto the order.
+      pdfUrl: signedPdfPath || invoiceData.pdfUrl,
       total: invoiceData.total,
       currency: currency,
     });
@@ -566,7 +560,8 @@ async function emailFirstInvoice(invoiceData, pdfBuffer, order) {
  * against it keep pointing at a valid invoice. What a merchant corrected on the
  * invoice itself (customer details, notes, payment method) wins over the order;
  * the lines and every figure are recomputed from the order. The old PDF is
- * replaced — and its runtime-storage copy deleted.
+ * replaced; its runtime-storage copy is kept, since emails already sent may
+ * link it.
  *
  * The customer is emailed once: by the regeneration that gives an invoice its
  * FIRST PDF — one whose PDF failed at payment, so the payment's invoice email
@@ -615,7 +610,6 @@ ${generateCommonJsSessionTokenResolverCode('../../../..', {
   withRevocation: options.withSessionRevocation !== false,
 })}
 ${ROLE_OF_TOKEN_CODE}
-
 var REGENERATE_ALLOWED_ROLES = ${JSON.stringify(REGENERATE_INVOICE_ROLES)};
 
 var MESSAGES = {
@@ -705,6 +699,7 @@ module.exports = async function handler(req, res) {
     res.status(405).json({ success: false, error: 'Method not allowed' });
     return;
   }
+  // A page of another site never rebuilds an invoice with an admin's session.
   if (!${SAME_ORIGIN_REQUEST_FUNCTION}(req)) {
     res.status(403).json({ success: false, error: 'Forbidden' });
     return;
@@ -760,6 +755,12 @@ module.exports = async function handler(req, res) {
     invoiceData.pdfData = pdfBuffer;
     invoiceData.pdfSizeBytes = pdfBuffer.length;
     invoiceData.pdfUrl = '/api/invoices/' + invoiceData.id + '/pdf';
+    // The route with its signed key, which opens the PDF without a sign-in:
+    // the link the order and the invoice email carry. Empty without the app
+    // secret.
+    var signedPdfPath = invoiceAssembly.signedInvoicePath(invoiceData.id);
+    // The same link as a whole address, for the invoice email.
+    invoiceData.pdfLink = String(invoiceAssembly.requestBaseUrl(req) || '').replace(/\\/+$/, '') + (signedPdfPath || invoiceData.pdfUrl);
 
 ${
   emailEnabled
@@ -771,19 +772,21 @@ ${
 }
     console.info('[invoice] Regenerated ' + invoiceData.invoiceNumber + ' (id=' + invoiceData.id + ', items=' + invoiceData.items.length + ', pdf_size_bytes=' + pdfBuffer.length + ')');
 
-    // The new PDF's public copy. The row already serves the new bytes through
-    // /api/invoices/<id>/pdf, so a failed upload costs nothing but the public URL.
+    // The new PDF's private copy. The row already serves the new bytes through
+    // /api/invoices/<id>/pdf, the route the invoice keeps; its order links the
+    // route's signed link, so a failed upload costs nothing. The copy it
+    // supersedes stays where it is: an older invoice's copy is public, and its
+    // address is in the emails already sent.
     var previousStorageKey = invoice.pdf_storage_key ? String(invoice.pdf_storage_key) : '';
     var safeFileName = String(invoiceData.invoiceNumber || invoiceData.id).replace(/[^a-zA-Z0-9._-]/g, '_') + '.pdf';
     var upload = await invoiceAssembly.uploadInvoicePdfToRuntimeStorage(pdfBuffer, safeFileName, invoiceAssembly.requestBaseUrl(req));
-    var storedUrl = upload && upload.storageUrl ? String(upload.storageUrl) : '';
-    var storageKey = storedUrl ? String(upload.fileId || '') : '';
-    var pdfUrl = storedUrl || invoiceData.pdfUrl;
+    var storageKey = upload && upload.fileId ? String(upload.fileId) : '';
+    var pdfUrl = signedPdfPath || invoiceData.pdfUrl;
 
-    // The order BEFORE the old copy goes: the customer's "View invoice" (their
-    // profile, the order page) opens the order's link, so until it names the
-    // new PDF the old copy must stay. On failure the new copy is dropped
-    // instead and nothing else changes, so regenerating again starts clean.
+    // The customer's "View invoice" (their profile, the order page) opens the
+    // order's link, so the order is linked to the new PDF. On failure the new
+    // copy is dropped and nothing else changes, so regenerating again starts
+    // clean.
     try {
       await dataAccess.linkOrderToInvoice(invoiceData.orderId, invoiceData.id, invoiceData.invoiceNumber, pdfUrl);
     } catch (linkErr) {
@@ -794,7 +797,7 @@ ${
 ${
   emailEnabled
     ? `      // The invoice has its first PDF all the same — served from the database,
-      // its public copy just went — and no later regeneration will send it.
+      // its new stored copy just went — and no later regeneration will send it.
       if (emailsCustomer) {
         await emailFirstInvoice(invoiceData, pdfBuffer, hydrated.order);
       }
@@ -805,19 +808,8 @@ ${
       return;
     }
 
-    if (storedUrl) {
-      try {
-        await dataAccess.updateInvoice(invoiceData.id, { pdf_url: storedUrl });
-      } catch (updateErr) {
-        console.error('[invoice] Regenerate: could not save pdf_url=' + storedUrl + ' (id=' + invoiceData.id + '): ' + (updateErr && updateErr.message));
-      }
-    }
-    invoiceData.pdfUrl = pdfUrl;
     if (storageKey !== previousStorageKey) {
       await invoiceAssembly.recordStoredInvoicePdfKey(invoiceData.id, storageKey);
-    }
-    if (previousStorageKey && previousStorageKey !== storageKey) {
-      await invoiceAssembly.deleteStoredInvoicePdf(previousStorageKey);
     }
 ${
   emailEnabled
@@ -850,12 +842,15 @@ ${
 
 /**
  * GET /api/invoices/[id]/pdf — the invoice PDF kept in the database, the link
- * an order shows when runtime storage is not configured.
+ * an invoice, its order and its email carry.
  *
  * An invoice carries its buyer's name, address and what they bought, so it is
- * served to the order's own buyer (their session), a signed-in admin, or the
- * store's server code — and to nobody else, whoever knows the id. An invoice
- * someone may not read answers exactly like one that does not exist.
+ * served to the order's own buyer (their session), a signed-in admin, the
+ * store's server code, or whoever opens the invoice's signed link
+ * (`?access=`, from the invoice email or the order: a buyer who checked out as
+ * a guest has no session) until it expires — and to nobody else, whoever knows
+ * the id. An invoice someone may not read answers exactly like one that does
+ * not exist.
  */
 export const generateInvoicePdfRouteCode = (
   options: { withSessionRevocation?: boolean } = {}
@@ -868,6 +863,22 @@ export const generateInvoicePdfRouteCode = (
 var dataAccess = require('../../../../utils/invoices/data-access');
 
 ${invoiceCallerCode('../../../..', options.withSessionRevocation !== false)}
+${INVOICE_LINK_SIGNATURE_CODE}
+
+// Whether \`access\` is this invoice's signed link and has not expired
+// (\`signedInvoicePath\` in utils/invoices/invoice-assembly.js). Checked with the
+// app secret, and with the one the deploy step replaced when it rotated it, so
+// a link emailed before the rotation still opens.
+function opensInvoice(access, invoiceId) {
+  var match = /^([0-9]{1,12})\\.([A-Za-z0-9_-]{43})$/.exec(typeof access === 'string' ? access : '');
+  if (!match || Number(match[1]) * 1000 <= Date.now()) return false;
+  var given = Buffer.from(match[2]);
+  return [process.env.NEXTAUTH_SECRET || '', process.env.NEXTAUTH_SECRET_PREVIOUS || ''].some(function (secret) {
+    if (!secret || secret.indexOf('teleporthq.secrets.') === 0) return false;
+    var expected = Buffer.from(invoiceLinkSignature(invoiceId, match[1], secret));
+    return given.length === expected.length && require('crypto').timingSafeEqual(given, expected);
+  });
+}
 
 // Postgres refuses an id that is not a UUID ("invalid_text_representation").
 var MALFORMED_ID_ERROR_CODE = '22P02';
@@ -897,20 +908,23 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    var caller = await invoiceCaller(req);
-    if (!caller.server && !caller.signedIn) {
+    var invoiceId = req.query.id;
+    // A signed link opens its own invoice, whoever holds it; anyone else is
+    // who their session says they are.
+    var linked = !!invoiceId && opensInvoice(req.query.access, String(invoiceId));
+    var caller = linked ? null : await invoiceCaller(req);
+    if (!linked && !caller.server && !caller.signedIn) {
       res.status(401).json({ error: 'Unauthenticated' });
       return;
     }
 
-    var invoiceId = req.query.id;
     if (!invoiceId) {
       res.status(400).json({ error: 'Invoice ID is required' });
       return;
     }
 
     var invoice = await findInvoice(String(invoiceId));
-    if (!invoice || (!caller.server && !caller.admin && !(await isOrderOwner(invoice, caller.userId)))) {
+    if (!invoice || (!linked && !caller.server && !caller.admin && !(await isOrderOwner(invoice, caller.userId)))) {
       res.status(404).json({ error: 'Invoice not found' });
       return;
     }

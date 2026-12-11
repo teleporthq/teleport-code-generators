@@ -6,24 +6,29 @@ import importStatementsPlugin from '@teleporthq/teleport-plugin-import-statement
 import headConfigPlugin from '@teleporthq/teleport-plugin-jsx-head-config'
 import prettierJS from '@teleporthq/teleport-postprocessor-prettier-js'
 import prettierHTML from '@teleporthq/teleport-postprocessor-prettier-html'
-import { ReactStyleVariation } from '@teleporthq/teleport-types'
+import { ReactStyleVariation, GeneratorFactoryParams } from '@teleporthq/teleport-types'
 import { createStyleSheetPlugin, createCSSPlugin } from '@teleporthq/teleport-plugin-css'
 
 import { ReactProjectMapping } from './react-project-mapping'
 import ReactTemplate from './project-template'
+
+/* The downloaded React project weighs an element's own styles as the Next
+   export and the editor do: two classes, so they beat a project class. */
+const createComponentGeneratorOfProject = (params: GeneratorFactoryParams = {}) =>
+  createReactComponentGenerator({ ...params, doubleElementClass: true })
 
 const createReactProjectGenerator = () => {
   const generator = createProjectGenerator({
     id: 'teleport-project-react',
     style: ReactStyleVariation.CSS,
     components: {
-      generator: createReactComponentGenerator,
+      generator: createComponentGeneratorOfProject,
       plugins: [],
       mappings: [ReactProjectMapping],
       path: ['src', 'components'],
     },
     pages: {
-      generator: createReactComponentGenerator,
+      generator: createComponentGeneratorOfProject,
       mappings: [ReactProjectMapping],
       plugins: [headConfigPlugin],
       path: ['src', 'views'],

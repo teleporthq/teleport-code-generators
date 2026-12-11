@@ -23,7 +23,7 @@ interface Assembly {
     pdf: Buffer,
     fileName: string,
     baseUrl: string
-  ) => Promise<{ storageUrl: string }>
+  ) => Promise<{ fileId: string }>
 }
 
 const ENV_KEYS = ['NEXTAUTH_URL', 'VERCEL', 'NEXTAUTH_SECRET', 'VERCEL_AUTOMATION_BYPASS_SECRET']
@@ -118,7 +118,8 @@ describe('invoice self-calls go to the store, never to a host the request named'
         'INV-0001.pdf',
         requestBaseUrl({ headers: { host: 'evil.test' } })
       )
-      expect(result.storageUrl).toBe('https://cdn.test/inv.pdf')
+      // The stored copy is private: only its file id comes back.
+      expect(result).toEqual({ fileId: 'f1' })
     } finally {
       globals.fetch = original.fetch
       globals.Blob = original.Blob

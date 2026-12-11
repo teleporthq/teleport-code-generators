@@ -1,4 +1,4 @@
-import { Constants, UIDLUtils } from '@teleporthq/teleport-shared'
+import { BoundHtmlTrust, Constants, UIDLUtils } from '@teleporthq/teleport-shared'
 import {
   createJSXSyntax,
   JSXGenerationOptions,
@@ -77,6 +77,11 @@ export const createReactComponentPlugin: ComponentPluginFactory<ReactPluginConfi
       slotHandling: 'props',
       domHTMLInjection: (content: string) => ASTBuilders.createDOMInjectionNode(content),
       detailsPageExposeAsName: uidl.outputOptions?.initialPropsData?.exposeAs?.name,
+      // Where this page's or component's bound values come from, traced over
+      // the whole project: the team's bound HTML is injected as written.
+      ...(structure.options?.boundHtmlTrust && {
+        boundHtml: BoundHtmlTrust.scopeForComponent(structure.options.boundHtmlTrust, uidl),
+      }),
     }
 
     /*

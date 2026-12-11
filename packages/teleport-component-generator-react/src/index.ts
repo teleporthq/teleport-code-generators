@@ -17,11 +17,17 @@ import {
 import { createComponentGenerator } from '@teleporthq/teleport-component-generator'
 import { ReactMapping } from './react-mapping'
 
-const cssPlugin = createCSSPlugin({
+const cssPluginConfig = {
   templateChunkName: 'jsx-component',
-  templateStyle: 'jsx',
-  declareDependency: 'import',
+  templateStyle: 'jsx' as const,
+  declareDependency: 'import' as const,
   classAttributeName: 'className',
+}
+const cssPlugin = createCSSPlugin(cssPluginConfig)
+// An element's own styles weigh what they weigh in the Next export and the editor.
+const cssPluginWithDoubledClasses = createCSSPlugin({
+  ...cssPluginConfig,
+  doubleElementClass: true,
 })
 const cssModulesPlugin = createCSSModulesPlugin({ moduleExtension: true })
 const reactStyledJSXPlugin = createReactStyledJSXPlugin()
@@ -40,6 +46,7 @@ const createReactComponentGenerator: ComponentGeneratorInstance = ({
   plugins = [],
   postprocessors = [],
   variation = ReactStyleVariation.CSSModules,
+  doubleElementClass = false,
 }: GeneratorFactoryParams = {}): ComponentGenerator => {
   const generator = createComponentGenerator()
 
@@ -49,7 +56,10 @@ const createReactComponentGenerator: ComponentGeneratorInstance = ({
   generator.addPlugin(reactComponentPlugin)
 
   if (variation && stylePlugins[variation]) {
-    const stylePlugin = stylePlugins[variation]
+    const stylePlugin =
+      variation === ReactStyleVariation.CSS && doubleElementClass
+        ? cssPluginWithDoubledClasses
+        : stylePlugins[variation]
     generator.addPlugin(stylePlugin)
   }
 
