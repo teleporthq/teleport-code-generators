@@ -331,6 +331,12 @@ export interface ProjectUIDL {
   aiAssistantChat?: UIDLAIAssistantChat
   analytics?: UIDLAnalytics
   /**
+   * The owner's ad pixels (Meta, Google Ads, TikTok, …): what the published
+   * `lib/teleport-ad-pixels.js` loads and where it may. Absent on a site
+   * without pixels — and then nothing about the generated site changes.
+   */
+  adTracking?: UIDLAdTracking
+  /**
    * The popups the owner switched on, with the rules the published runtime
    * opens them by. Each is also drawn, hidden, at the end of every page.
    * Absent when none is on.
@@ -392,6 +398,33 @@ export interface UIDLAnalytics {
    * anything else matches exactly. Absent or empty: every page is tracked.
    */
   disabledPaths?: string[]
+}
+
+/**
+ * The ad platforms a published site sends page views and events to. Every id
+ * is checked against its platform's strict character set again by the
+ * generator; one that fails is dropped, never emitted.
+ */
+export interface UIDLAdTracking {
+  /** Set by the generator (the site has a cookie banner Accept), not by the editor. */
+  requiresConsent: boolean
+  /**
+   * Pages the pixels stay silent on: the admin pages and the pages with
+   * analytics switched off. Patterns as `UIDLAnalytics.disabledPaths`.
+   */
+  skipPaths: string[]
+  /** Hostnames the pixels switch on at; empty = everywhere (an exported site). */
+  productionHosts: string[]
+  platforms: {
+    meta?: { pixelId: string; events: boolean }
+    googleAds?: { adsId: string; purchaseLabel?: string; leadLabel?: string; events: boolean }
+    tiktok?: { pixelId: string; events: boolean }
+    pinterest?: { tagId: string; events: boolean }
+    snapchat?: { pixelId: string; events: boolean }
+    linkedin?: { partnerId: string }
+    x?: { pixelId: string }
+    microsoft?: { uetTagId: string; events: boolean }
+  }
 }
 
 export type UIDLPopupPurpose = 'newsletter' | 'discount' | 'promote' | 'announcement' | 'custom'

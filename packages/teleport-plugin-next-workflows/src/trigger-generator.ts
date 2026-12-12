@@ -134,8 +134,13 @@ export const TRACKER_IDS_EXPRESSION =
 
 // Reports a sent form to Growth analytics as a `lead` outcome, keyed by the
 // form's id. Guarded: the tracker is absent on a project without analytics.
-export const TRACK_LEAD_SOURCE = (formId: string): string =>
-  `if (typeof window !== 'undefined' && window.tpAnalytics && typeof window.tpAnalytics.track === 'function') { window.tpAnalytics.track('lead', { recordId: '${formId}' }); }`
+// `adsLead: false` (set by the editor on a form a feature owns: checkout,
+// sign-up, newsletter, booking, search, …) adds `ads: false`, so the owner's ad
+// pixels skip it; Teleport's own lead counting ignores the flag.
+export const TRACK_LEAD_SOURCE = (formId: string, adsLead = true): string =>
+  `if (typeof window !== 'undefined' && window.tpAnalytics && typeof window.tpAnalytics.track === 'function') { window.tpAnalytics.track('lead', { recordId: '${formId}'${
+    adsLead ? '' : ', ads: false'
+  } }); }`
 
 const generateExecutionCall = (workflowVarName: string): string => {
   return `${workflowVarName}(Object.assign({}, triggerContext, { __tpa: ${TRACKER_IDS_EXPRESSION} }))`
@@ -334,7 +339,10 @@ const generateFormSubmittedTrigger = (
         const triggerContext = Object.assign({}, formData, { fields: formData, formData: formData, formId: '${formId}', timestamp: Date.now() });
         // Growth analytics: a form whose workflow finished is a lead. A run
         // that threw never reaches the report.
-        Promise.resolve(${executionCall}).then(function() { ${TRACK_LEAD_SOURCE(formId)} });
+        Promise.resolve(${executionCall}).then(function() { ${TRACK_LEAD_SOURCE(
+    formId,
+    config.adsLead !== false
+  )} });
       };
       form_${safeId}.addEventListener('submit', handler_${safeId});
       return function() { form_${safeId}.removeEventListener('submit', handler_${safeId}); };

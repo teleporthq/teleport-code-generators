@@ -1,0 +1,156 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`NextAnalyticsProjectPlugin — a project without ad pixels is unchanged Tag Manager only 1`] = `
+Object {
+  "_app": Object {
+    "files": Array [
+      Object {
+        "fileType": "js",
+        "name": "_app",
+        "sha256": "f208912436393752c788bfe36791200b958bd596a27ac8e1bcb5be11bddd59e4",
+      },
+    ],
+    "path": Array [
+      "pages",
+    ],
+  },
+  "env": null,
+  "teleport-analytics-lib": Object {
+    "files": Array [
+      Object {
+        "fileType": "js",
+        "name": "teleport-analytics",
+        "sha256": "4618de955e69ac35d65de3c331e131c0ac97fa45bef4ea666ab42c733a080442",
+      },
+    ],
+    "path": Array [
+      "lib",
+    ],
+  },
+  "teleport-analytics-tracker": Object {
+    "files": Array [
+      Object {
+        "fileType": "js",
+        "name": "AnalyticsTracker",
+        "sha256": "93968a54c08acb19b03bdd1f1c357f8bcea910cc4b833dd548ed4e29a76309ab",
+      },
+    ],
+    "path": Array [
+      "components",
+      "analytics",
+    ],
+  },
+}
+`;
+
+exports[`NextAnalyticsProjectPlugin — a project without ad pixels is unchanged analytics on, with a cookie banner 1`] = `
+Object {
+  "_app": Object {
+    "files": Array [
+      Object {
+        "fileType": "js",
+        "name": "_app",
+        "sha256": "f208912436393752c788bfe36791200b958bd596a27ac8e1bcb5be11bddd59e4",
+      },
+    ],
+    "path": Array [
+      "pages",
+    ],
+  },
+  "env": Object {
+    "NEXT_PUBLIC_TELEPORT_ANALYTICS_KEY": "teleporthq.secrets.NEXT_PUBLIC_TELEPORT_ANALYTICS_KEY",
+    "NEXT_PUBLIC_TELEPORT_ANALYTICS_URL": "teleporthq.secrets.NEXT_PUBLIC_TELEPORT_ANALYTICS_URL",
+    "TELEPORT_ANALYTICS_SERVER_KEY": "teleporthq.secrets.TELEPORT_ANALYTICS_SERVER_KEY",
+  },
+  "teleport-analytics-lib": Object {
+    "files": Array [
+      Object {
+        "fileType": "js",
+        "name": "teleport-analytics",
+        "sha256": "4618de955e69ac35d65de3c331e131c0ac97fa45bef4ea666ab42c733a080442",
+      },
+    ],
+    "path": Array [
+      "lib",
+    ],
+  },
+  "teleport-analytics-tracker": Object {
+    "files": Array [
+      Object {
+        "fileType": "js",
+        "name": "AnalyticsTracker",
+        "sha256": "93968a54c08acb19b03bdd1f1c357f8bcea910cc4b833dd548ed4e29a76309ab",
+      },
+    ],
+    "path": Array [
+      "components",
+      "analytics",
+    ],
+  },
+}
+`;
+
+exports[`NextAnalyticsProjectPlugin — a project without ad pixels is unchanged analytics on, with pages kept out 1`] = `
+Object {
+  "_app": Object {
+    "files": Array [
+      Object {
+        "fileType": "js",
+        "name": "_app",
+        "sha256": "f208912436393752c788bfe36791200b958bd596a27ac8e1bcb5be11bddd59e4",
+      },
+    ],
+    "path": Array [
+      "pages",
+    ],
+  },
+  "env": Object {
+    "NEXT_PUBLIC_TELEPORT_ANALYTICS_KEY": "teleporthq.secrets.NEXT_PUBLIC_TELEPORT_ANALYTICS_KEY",
+    "NEXT_PUBLIC_TELEPORT_ANALYTICS_URL": "teleporthq.secrets.NEXT_PUBLIC_TELEPORT_ANALYTICS_URL",
+    "TELEPORT_ANALYTICS_SERVER_KEY": "teleporthq.secrets.TELEPORT_ANALYTICS_SERVER_KEY",
+  },
+  "teleport-analytics-lib": Object {
+    "files": Array [
+      Object {
+        "fileType": "js",
+        "name": "teleport-analytics",
+        "sha256": "4618de955e69ac35d65de3c331e131c0ac97fa45bef4ea666ab42c733a080442",
+      },
+    ],
+    "path": Array [
+      "lib",
+    ],
+  },
+  "teleport-analytics-tracker": Object {
+    "files": Array [
+      Object {
+        "fileType": "js",
+        "name": "AnalyticsTracker",
+        "sha256": "844e340f7623474c559f52a75b1bae48115d9294311ff8ecfd0ce63275e717c0",
+      },
+    ],
+    "path": Array [
+      "components",
+      "analytics",
+    ],
+  },
+}
+`;
+
+exports[`NextAnalyticsProjectPlugin — a project without ad pixels is unchanged nothing on 1`] = `
+Object {
+  "_app": Object {
+    "files": Array [
+      Object {
+        "fileType": "js",
+        "name": "_app",
+        "sha256": "71daac24f0a3d9f7cb3a76b4209205cb51a091c448390ecbb517df75f6275c9a",
+      },
+    ],
+    "path": Array [
+      "pages",
+    ],
+  },
+  "env": null,
+}
+`;
