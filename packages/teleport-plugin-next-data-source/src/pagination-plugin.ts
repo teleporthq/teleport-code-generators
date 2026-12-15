@@ -8,6 +8,7 @@ import {
 import * as types from '@babel/types'
 import { parseExpression } from '@babel/parser'
 import { ASTStatementOrder, GenericUtils, StringUtils } from '@teleporthq/teleport-shared'
+import { hoistGatedInlineHooks } from './gated-hooks'
 import {
   ASTUtils,
   RouteUtils,
@@ -2121,6 +2122,11 @@ export const createNextArrayMapperPaginationPlugin: ComponentPluginFactory<{}> =
         () => RouteUtils.pageDataReadArguments(uidl, options.auth)
       )
     }
+
+    // Last, once every provider carries its final `params` and `fetchData`:
+    // a list under a tab panel or a show-when must still call its hooks on
+    // every render.
+    hoistGatedInlineHooks(blockStatement)
 
     return structure
   }
