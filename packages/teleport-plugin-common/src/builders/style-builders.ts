@@ -208,14 +208,22 @@ export const generateStylesFromStyleSetDefinitions = (
     string,
     Array<{ [x: string]: Record<string, string | number | Record<string, string | number>> }>
   >,
-  className: (val: string) => string
+  className: (val: string) => string,
+  /**
+   * `doubleClass` writes each class twice (`.card-wide.card-wide`). A component's
+   * style sets need it wherever its elements' own rules are doubled, or the
+   * root's own rule would outweigh every variant of the component.
+   */
+  options: { doubleClass?: boolean } = {}
 ) => {
   Object.keys(styleSetDefinitions).forEach((styleId) => {
     const style = styleSetDefinitions[styleId]
 
     const { content, conditions = [], type } = style
     const name = className(style.className || styleId)
-    const subselectors = style.subselectors
+    // Nested, because JSS escapes a dot written into the class name itself.
+    const subselectors =
+      options.doubleClass === true ? `.${name}${style.subselectors || ''}` : style.subselectors
 
     const { staticStyles, tokenStyles } = UIDLUtils.splitDynamicAndStaticStyles(content)
     const collectedStyles = {

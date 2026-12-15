@@ -1,8 +1,13 @@
 import { ComponentUIDL, GeneratorOptions, UIDLElementNode } from '@teleporthq/teleport-types'
-import { insertLinks } from './utils'
+import { insertLinks, LinkResolverOptions } from './utils'
 
-export const resolveAbilities = (uidl: ComponentUIDL, options: GeneratorOptions) => {
+export const resolveAbilities = (uidl: ComponentUIDL, generatorOptions: GeneratorOptions) => {
   const propDefinitions = uidl.propDefinitions || {}
+  // A parent can be a grid through a style set of this component alone.
+  const options: LinkResolverOptions = {
+    ...generatorOptions,
+    componentStyleSetDefinitions: uidl.styleSetDefinitions,
+  }
 
   if (uidl.propDefinitions) {
     for (const propKey of Object.keys(uidl.propDefinitions)) {

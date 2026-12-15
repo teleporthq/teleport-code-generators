@@ -1,4 +1,5 @@
 import { NodeHandlerGenerator, handlerToString } from '../types'
+import { withPublicFetch } from '../general/public-fetch-code'
 
 async function utility_pdf_extract_text(config: any, context: Record<string, unknown>) {
   const fileUrl = config.fileUrl || ''
@@ -22,7 +23,8 @@ async function utility_pdf_extract_text(config: any, context: Record<string, unk
       }
       buffer = (globalThis as any).Buffer.from(base64Data, 'base64')
     } else {
-      const response = await fetch(fileUrl)
+      // Only a public address: the URL may come from the visitor.
+      const response = await __tqPublicFetch(fileUrl)
       if (!response.ok) {
         return { text: null, pages: 0, error: 'Failed to fetch PDF: HTTP ' + response.status }
       }
@@ -58,6 +60,6 @@ export const utilityPdfExtractText: NodeHandlerGenerator = {
     'pdf-parse': '^1.1.1',
   },
   generateHandler(): string {
-    return handlerToString(utility_pdf_extract_text)
+    return withPublicFetch(handlerToString(utility_pdf_extract_text))
   },
 }

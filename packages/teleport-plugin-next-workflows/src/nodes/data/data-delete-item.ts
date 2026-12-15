@@ -76,7 +76,31 @@ async function data_delete_item(config: any, context: any) {
     }
   }
 
+  // The guest's own id, sent the way data-update-item sends it: the data API
+  // checks it is no account's before a guest's write may reach the rows filed
+  // under it, and no one else's.
+  let __anonymousUserId = ''
+  if (context && typeof context === 'object') {
+    const __ctxKeys = Object.keys(context)
+    for (let __ki = 0; __ki < __ctxKeys.length; __ki++) {
+      const __cv: any = context[__ctxKeys[__ki]]
+      if (
+        __cv &&
+        typeof __cv === 'object' &&
+        typeof __cv.anonymousUserId === 'string' &&
+        __cv.anonymousUserId.length > 0
+      ) {
+        __anonymousUserId = __cv.anonymousUserId
+        break
+      }
+    }
+  }
+
   try {
+    const reqBody: any = { tableName, filters }
+    if (__anonymousUserId) {
+      reqBody.__anonymousUserId = __anonymousUserId
+    }
     const response = await fetch(baseUrl + '/api/data/' + dataSourceId + '/delete', {
       method: 'POST',
       headers: {
@@ -86,7 +110,7 @@ async function data_delete_item(config: any, context: any) {
         'x-internal-data-secret': (__env && __env.NEXTAUTH_SECRET) || '',
         ...__internalHeaders,
       },
-      body: JSON.stringify({ tableName, filters }),
+      body: JSON.stringify(reqBody),
     })
 
     const data = await response.json()

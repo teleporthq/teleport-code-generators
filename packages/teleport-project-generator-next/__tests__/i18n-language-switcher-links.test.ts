@@ -5,7 +5,9 @@ import { createNextInternationalizationPlugin } from '../src/internationalizatio
 /**
  * A language switcher's link resolves to the iterated locale code
  * (`href={<language>?.short}`), which the internationalization plugin rewrites
- * into the Next.js locale switch `<Link href={router.asPath} locale={…}>`. A
+ * into the Next.js locale switch `<Link href={…} locale={…}>`: the page's own
+ * address in that language when the page names one (`tqLocaleParams`, a
+ * details page addressed by a translated slug), else `router.asPath`. A
  * bare `<a href="es">` would resolve RELATIVE to the current page — "/es/es"
  * from the Spanish home — and land on a 404. The inline switcher renders its
  * links from an array mapper's render prop, so the rewrite has to reach into
@@ -66,6 +68,14 @@ const switcherComponent = (link: Record<string, unknown>): ComponentUIDL =>
     },
   } as unknown as ComponentUIDL)
 
+/** The code with whitespace and trailing commas removed, so prettier's wrapping does not matter. */
+const compact = (code: string): string => code.replace(/\s+/g, '').replace(/,([}\]])/g, '$1')
+
+const LOCALE_SWITCH =
+  '<Linkhref={tqLocaleParams?.[languageOption?.short]' +
+  '?{pathname:router.pathname,query:{...router.query,...tqLocaleParams[languageOption?.short]}}' +
+  ':router.asPath}locale={languageOption?.short}>'
+
 const jsFileOf = (files: GeneratedFile[]): string =>
   files.find((file) => file.fileType === 'js')?.content ?? ''
 
@@ -82,9 +92,10 @@ describe('language switcher links inside an array mapper render prop', () => {
       switcherComponent(localeLink({ type: 'expr', content: 'languageOption?.short' }))
     )
 
-    expect(code).toContain('<Link href={router.asPath} locale={languageOption?.short}>')
+    expect(compact(code)).toContain(LOCALE_SWITCH)
     expect(code).not.toContain('href={languageOption?.short}')
     expect(code).toContain('const router = useRouter()')
+    expect(code.match(/const \{ tqLocaleParams \} = useGlobalContext\(\)/g)).toHaveLength(1)
   })
 
   it('leave any other link alone — only the bare locale code is a locale switch', async () => {
@@ -94,5 +105,6 @@ describe('language switcher links inside an array mapper render prop', () => {
 
     expect(code).toContain("<a href={'/' + languageOption?.short}>")
     expect(code).not.toContain('router.asPath')
+    expect(code).not.toContain('tqLocaleParams')
   })
 })

@@ -1322,3 +1322,237 @@ describe("C1 re-review: a guest's own anonymous account row is no registered acc
     }
   )
 })
+
+describe("a server segment's update or delete reaches only the visitor's own rows", () => {
+  const ME = { id: 'u1', email: 'Me@X.com', role: 'user' }
+  const writesOf = (db: Db): string[] => db.queries.filter((sql) => /^(UPDATE|DELETE)/.test(sql))
+  const paramsOf = (db: Db, sql: string): unknown[] => db.params[db.queries.indexOf(sql)]
+  const withTables = (db: Db): Db => {
+    db.tableColumns = {
+      teleport_bookings: { id: 'uuid', user_id: 'uuid', customer_email: 'text', status: 'text' },
+      teleport_favourites: { id: 'uuid', user_id: 'uuid', session_id: 'text' },
+      teleport_booking_units: { id: 'uuid', capacity_left: 'integer' },
+      users: { id: 'uuid', email: 'text', name: 'text' },
+    }
+    return db
+  }
+  const cancel = (filters: unknown[]) => ({
+    tableName: 'teleport_bookings',
+    filters,
+    columnMappings: [{ column: 'status', value: 'cancelled' }],
+  })
+
+  it("a signed-in visitor cancels another customer's booking by its id: nothing changes", async () => {
+    const db = withTables(freshDb([]))
+    const api = bootDataApi(db)
+    await api('update', cancel([{ field: 'id', operator: '=', value: 'b-victim' }]), {
+      internal: true,
+      session: ME,
+    })
+    const update = writesOf(db)[0]
+    expect(update).toBe(
+      'UPDATE teleport_bookings SET status = $1 WHERE id = $2 AND (user_id::text = $3 OR LOWER(customer_email::text) = $4) RETURNING *'
+    )
+    expect(paramsOf(db, update)).toEqual(['cancelled', 'b-victim', 'u1', 'me@x.com'])
+
+    await api(
+      'delete',
+      {
+        tableName: 'teleport_bookings',
+        filters: [{ field: 'id', operator: '=', value: 'b-victim' }],
+      },
+      { internal: true, session: ME }
+    )
+    const remove = writesOf(db)[1]
+    expect(remove).toBe(
+      'DELETE FROM teleport_bookings WHERE id = $1 AND (user_id::text = $2 OR LOWER(customer_email::text) = $3)'
+    )
+    expect(paramsOf(db, remove)).toEqual(['b-victim', 'u1', 'me@x.com'])
+  })
+
+  it('an owner filter naming another account, or widened, changes nothing', async () => {
+    for (const value of ['u-victim', 'all', '']) {
+      const db = withTables(freshDb([]))
+      await bootDataApi(db)('update', cancel([{ field: 'user_id', operator: '=', value }]), {
+        internal: true,
+        session: ME,
+      })
+      expect(writesOf(db)[0]).toBe(
+        'UPDATE teleport_bookings SET status = $1 WHERE FALSE RETURNING *'
+      )
+    }
+  })
+
+  it("a favourite, a customer table that names its owner, is removed only from the visitor's own", async () => {
+    const db = withTables(freshDb([]))
+    const api = bootDataApi(db)
+    await api(
+      'delete',
+      { tableName: 'teleport_favourites', filters: [{ field: 'id', operator: '=', value: 'f-9' }] },
+      { internal: true, session: ME }
+    )
+    expect(writesOf(db)[0]).toBe(
+      'DELETE FROM teleport_favourites WHERE id = $1 AND (user_id::text = $2)'
+    )
+    // A guest without its own key removes nothing; with it, its own as before.
+    await api(
+      'delete',
+      { tableName: 'teleport_favourites', filters: [{ field: 'id', operator: '=', value: 'f-9' }] },
+      { internal: true }
+    )
+    expect(writesOf(db)[1]).toBe('DELETE FROM teleport_favourites WHERE id = $1 AND FALSE')
+    await api(
+      'delete',
+      {
+        tableName: 'teleport_favourites',
+        filters: [
+          { field: 'id', operator: '=', value: 'f-9' },
+          { field: 'session_id', operator: '=', value: 'guest-own' },
+        ],
+      },
+      { internal: true }
+    )
+    expect(writesOf(db)[2]).toBe(
+      'DELETE FROM teleport_favourites WHERE id = $1 AND session_id = $2'
+    )
+  })
+
+  it("keeps the visitor's own writes, a table that names no owner, staff and server jobs as before", async () => {
+    const db = withTables(freshDb([]))
+    const api = bootDataApi(db)
+    // My Bookings: the visitor's own owner filter.
+    await api(
+      'update',
+      cancel([
+        { field: 'id', operator: '=', value: 'b-1' },
+        { field: 'user_id', operator: '=', value: 'u1' },
+      ]),
+      { internal: true, session: ME }
+    )
+    expect(writesOf(db)[0]).toBe(
+      'UPDATE teleport_bookings SET status = $1 WHERE id = $2 AND user_id = $3 RETURNING *'
+    )
+    // The profile form: the visitor's own account row.
+    await api(
+      'update',
+      {
+        tableName: 'users',
+        filters: [{ field: 'id', operator: '=', value: 'u1' }],
+        columnMappings: [{ column: 'name', value: 'Ada' }],
+      },
+      { internal: true, session: ME }
+    )
+    expect(writesOf(db)[1]).toBe('UPDATE users SET name = $1 WHERE id = $2 RETURNING *')
+    // A capacity counter no visitor owns.
+    await api(
+      'update',
+      {
+        tableName: 'teleport_booking_units',
+        filters: [{ field: 'id', operator: '=', value: 'unit-1' }],
+        columnMappings: [{ column: 'capacity_left', value: 3 }],
+      },
+      { internal: true, session: ME }
+    )
+    expect(writesOf(db)[2]).toBe(
+      'UPDATE teleport_booking_units SET capacity_left = $1 WHERE id = $2 RETURNING *'
+    )
+    // The admin, and a webhook marking a booking paid.
+    await api('update', cancel([{ field: 'id', operator: '=', value: 'b-1' }]), {
+      internal: true,
+      session: { id: 'a1', role: 'admin' },
+    })
+    expect(writesOf(db)[3]).toBe(
+      'UPDATE teleport_bookings SET status = $1 WHERE id = $2 RETURNING *'
+    )
+    await api('update', cancel([{ field: 'id', operator: '=', value: 'b-1' }]), {
+      internal: true,
+      job: true,
+    })
+    expect(writesOf(db)[4]).toBe(
+      'UPDATE teleport_bookings SET status = $1 WHERE id = $2 RETURNING *'
+    )
+  })
+
+  it("a guest's checkout still updates the order filed under its own guest id, and no other", async () => {
+    const GUEST_ID = '0b5e9f7a-2222-4c4c-9a9a-0000000000aa'
+    const db = withTables(freshDb([]))
+    db.users = [{ id: GUEST_ID, email: `${GUEST_ID}@anonymous.local` }]
+    const api = bootDataApi(db)
+    await api(
+      'update',
+      { ...cancel([{ field: 'id', operator: '=', value: 'b-1' }]), __anonymousUserId: GUEST_ID },
+      { internal: true }
+    )
+    const own = writesOf(db)[0]
+    expect(own).toBe(
+      'UPDATE teleport_bookings SET status = $1 WHERE id = $2 AND (user_id::text = $3) RETURNING *'
+    )
+    expect(paramsOf(db, own)).toEqual(['cancelled', 'b-1', GUEST_ID])
+    await api(
+      'update',
+      {
+        ...cancel([{ field: 'user_id', operator: '=', value: GUEST_ID }]),
+        __anonymousUserId: GUEST_ID,
+      },
+      { internal: true }
+    )
+    expect(writesOf(db)[1]).toBe(
+      'UPDATE teleport_bookings SET status = $1 WHERE user_id = $2 RETURNING *'
+    )
+    await api(
+      'update',
+      {
+        ...cancel([{ field: 'user_id', operator: '=', value: 'u-victim' }]),
+        __anonymousUserId: GUEST_ID,
+      },
+      { internal: true }
+    )
+    expect(writesOf(db)[2]).toBe('UPDATE teleport_bookings SET status = $1 WHERE FALSE RETURNING *')
+  })
+
+  it("a guest still deletes the rows filed under its own guest id, and no other guest's", async () => {
+    const GUEST_ID = '0b5e9f7a-2222-4c4c-9a9a-0000000000aa'
+    const OTHER_GUEST_ID = '0b5e9f7a-3333-4c4c-9a9a-0000000000bb'
+    const MEMBER_ID = '0b5e9f7a-4444-4c4c-9a9a-0000000000cc'
+    const db = withTables(freshDb([]))
+    db.users = [
+      { id: GUEST_ID, email: `${GUEST_ID}@anonymous.local` },
+      { id: OTHER_GUEST_ID, email: `${OTHER_GUEST_ID}@anonymous.local` },
+      { id: MEMBER_ID, email: 'member@site.test' },
+    ]
+    const api = bootDataApi(db)
+    const remove = (filters: unknown[], guestId: string) =>
+      api(
+        'delete',
+        { tableName: 'teleport_favourites', filters, __anonymousUserId: guestId },
+        { internal: true }
+      )
+
+    // By the row's id: only a row filed under the guest's own id goes.
+    await remove([{ field: 'id', operator: '=', value: 'f-1' }], GUEST_ID)
+    const own = writesOf(db)[0]
+    expect(own).toBe('DELETE FROM teleport_favourites WHERE id = $1 AND (user_id::text = $2)')
+    expect(paramsOf(db, own)).toEqual(['f-1', GUEST_ID])
+    // By its own guest id, as the run names it.
+    await remove([{ field: 'user_id', operator: '=', value: GUEST_ID }], GUEST_ID)
+    expect(writesOf(db)[1]).toBe('DELETE FROM teleport_favourites WHERE user_id = $1')
+    expect(paramsOf(db, writesOf(db)[1])).toEqual([GUEST_ID])
+    // Another guest's rows are untouched.
+    await remove([{ field: 'user_id', operator: '=', value: OTHER_GUEST_ID }], GUEST_ID)
+    expect(writesOf(db)[2]).toBe('DELETE FROM teleport_favourites WHERE FALSE')
+    // A registered account's id is never taken as a guest's own.
+    await remove([{ field: 'user_id', operator: '=', value: MEMBER_ID }], MEMBER_ID)
+    expect(writesOf(db)[3]).toBe('DELETE FROM teleport_favourites WHERE FALSE')
+  })
+
+  it('still refuses a write whose filter lost its value', async () => {
+    const db = withTables(freshDb([]))
+    const reply = await bootDataApi(db)(
+      'update',
+      cancel([{ field: 'id', operator: '=', value: { __truncated: true } }]),
+      { internal: true, session: ME }
+    )
+    expect(reply.status).toBe(400)
+    expect(writesOf(db)).toEqual([])
+  })
+})

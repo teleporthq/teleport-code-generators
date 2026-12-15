@@ -108,17 +108,12 @@ function blogFaqOf(html) {
   return pairs
 }
 
-// The post's slug per site language, for the head's hreflang links: the
-// translated column where it holds one, the main slug for the main language.
+// The post's slug per site language, for the head's hreflang links and the
+// language switcher: the translated column where it holds one, else the main
+// slug — the address a listing in that language links to (resolveI18nField),
+// never the slug of the language the page happens to be read in.
 function blogSlugByLocale(record, mainLang) {
-  var out = {}
-  for (var l = 0; l < BLOG_LOCALES.length; l++) {
-    var locale = BLOG_LOCALES[l]
-    // The base column holds the main language; a translation its own copy.
-    var value = locale === mainLang ? record.slug : record[locale + '_slug']
-    if (typeof value === 'string' && value.trim()) out[locale] = value.trim()
-  }
-  return out
+  return localizedSlugByLocale(record, BLOG_LOCALES, mainLang)
 }
 
 // A post's reading time from its body, for one that stores none: its words at

@@ -280,6 +280,7 @@ async function relay(req, res, call) {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
+  // A page of another site never posts, joins or leaves as the visitor.
   if (!${SAME_ORIGIN_REQUEST_FUNCTION}(req)) {
     res.status(403).json({ error: 'Forbidden' });
     return;

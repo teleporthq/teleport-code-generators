@@ -10,10 +10,13 @@ async function transform_string(config: any, context: Record<string, unknown>) {
   const start = config.start !== undefined ? Number(config.start) : 0
   const end = config.end
   const length = config.length
-  const padString = config.padString || ' '
+  const padString = config.padString ? String(config.padString) : ' '
   const times = config.times !== undefined ? Number(config.times) : 1
   const maxLength = config.maxLength
   const ellipsis = config.ellipsis !== undefined ? config.ellipsis : '...'
+  // The longest text a pad or a repeat may build.
+  const maxBuiltLength = 1000000
+  const tooLong = 'The text would be longer than ' + maxBuiltLength + ' characters'
   let result: any
 
   try {
@@ -63,6 +66,13 @@ async function transform_string(config: any, context: Record<string, unknown>) {
         break
       case 'padStart':
         const psLen = length !== undefined ? Number(length) : input.length
+        // A pad builds text only while the input is shorter than the length.
+        if (input.length < psLen && psLen > maxBuiltLength) {
+          return { result: null, error: tooLong }
+        }
+        if (input.length < psLen && padString === '') {
+          return { result: null, error: 'padString must be a non-empty text' }
+        }
         while (input.length < psLen) {
           input = padString + input
         }
@@ -70,15 +80,27 @@ async function transform_string(config: any, context: Record<string, unknown>) {
         break
       case 'padEnd':
         const peLen = length !== undefined ? Number(length) : input.length
+        if (input.length < peLen && peLen > maxBuiltLength) {
+          return { result: null, error: tooLong }
+        }
+        if (input.length < peLen && padString === '') {
+          return { result: null, error: 'padString must be a non-empty text' }
+        }
         while (input.length < peLen) {
           input = input + padString
         }
         result = input.substring(0, peLen)
         break
       case 'repeat':
+        if (input.length * times > maxBuiltLength) {
+          return { result: null, error: tooLong }
+        }
         result = ''
-        for (let r = 0; r < times; r++) {
-          result += input
+        // An empty text repeated any number of times stays empty.
+        if (input !== '') {
+          for (let r = 0; r < times; r++) {
+            result += input
+          }
         }
         break
       case 'reverse':

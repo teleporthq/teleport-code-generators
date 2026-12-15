@@ -1,6 +1,21 @@
 import { UIDLEcommerceSettings, UIDLInvoiceSettings } from '@teleporthq/teleport-types'
 import { EmailDate, ProductOptions, StorefrontTax } from '@teleporthq/teleport-shared'
 
+// A store setting pasted into a route's source as a number: a number, or the
+// fallback when the saved value is not one (text never becomes code).
+const numberLiteral = (value: unknown, fallback: number | null): string => {
+  const parsed =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+      ? Number(value)
+      : NaN
+  return String(Number.isFinite(parsed) ? parsed : fallback)
+}
+
+// A store setting pasted into a route's source as a boolean.
+const booleanLiteral = (value: unknown): string => String(value === true || value === 'true')
+
 // The settings payload every workflow-facing consumer shares: the
 // /api/ecommerce/settings route bakes it as its response literal, and the
 // generated ecommerce-context publishes the SAME object on
@@ -69,17 +84,15 @@ export const generateStockCheckApiRoute = (
   dataSourceConfig: Record<string, unknown> | null
 ): string => {
   const dbImport = generateDbImport(dataSourceType, dataSourceConfig)
-  const maxQty = settings.stockManagementConfig?.maxQuantityPerProduct ?? null
-  const allowBackorders = settings.stockManagementConfig?.allowBackorders ?? false
+  const maxQty = numberLiteral(settings.stockManagementConfig?.maxQuantityPerProduct, null)
+  const allowBackorders = booleanLiteral(settings.stockManagementConfig?.allowBackorders)
 
   if (!dbImport) {
     return `export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' })
   }
-  return res.status(200).json({ available: true, stock: null, maxQuantityPerProduct: ${
-    maxQty === null ? 'null' : maxQty
-  } })
+  return res.status(200).json({ available: true, stock: null, maxQuantityPerProduct: ${maxQty} })
 }
 `
   }
@@ -114,7 +127,7 @@ export default async function handler(req, res) {
     const stockQuantity = result.rows[0].quantity
     const requestedQty = quantity || 1
     const cartQty = currentCartQuantity || 0
-    const maxQtyPerProduct = ${maxQty === null ? 'null' : maxQty}
+    const maxQtyPerProduct = ${maxQty}
     const allowBackorders = ${allowBackorders}
 
     let effectiveMax = null
@@ -503,9 +516,9 @@ export const generateDeliveryPriceApiRoute = (settings: UIDLEcommerceSettings): 
 
   try {
     const { subtotal } = req.body
-    const basePrice = ${config.deliveryPrice}
-    const freeDeliveryEnabled = ${config.freeDeliveryEnabled}
-    const freeDeliveryThreshold = ${config.freeDeliveryThreshold}
+    const basePrice = ${numberLiteral(config.deliveryPrice, 0)}
+    const freeDeliveryEnabled = ${booleanLiteral(config.freeDeliveryEnabled)}
+    const freeDeliveryThreshold = ${numberLiteral(config.freeDeliveryThreshold, 0)}
 
     let deliveryCost = basePrice
     let isFree = false
@@ -518,9 +531,7 @@ export const generateDeliveryPriceApiRoute = (settings: UIDLEcommerceSettings): 
     return res.status(200).json({
       deliveryCost,
       isFree,
-      estimatedDays: ${
-        config.estimatedDeliveryDays !== null ? config.estimatedDeliveryDays : 'null'
-      },
+      estimatedDays: ${numberLiteral(config.estimatedDeliveryDays, null)},
     })
   } catch (error) {
     console.error('Delivery price error:', error)
@@ -1055,7 +1066,7 @@ export const generateLowStockAlertApiRoute = (settings: UIDLEcommerceSettings): 
     alertConfig.body ||
     '<p>The following products are at or below the configured low-stock threshold:</p><p>{{productsList}}</p>'
   const notificationEmails = JSON.stringify(alertConfig.notificationEmails || [])
-  const threshold = stockConfig.lowStockThreshold ?? 5
+  const threshold = numberLiteral(stockConfig.lowStockThreshold, 5)
 
   return `var sender = require('../../../utils/ecommerce/email-sender')
 

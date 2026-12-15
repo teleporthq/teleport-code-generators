@@ -32,10 +32,18 @@ export const WALL_PAGE_HELPER_NAME = 'site-wall-page'
 export const MIDDLEWARE_FILES_KEY = 'auth-middleware'
 
 /**
- * The middleware runs on every page and asset except the site's own hashed
- * scripts and styles (no content in them) and its API routes: payment
- * webhooks, cron runs and the site's own server-side calls must keep working,
- * and the password page posts to one of them. The bare '/' entry is required
- * because Next.js does not run a negative-lookahead matcher for the root path.
+ * The middleware runs on every page and asset except two kinds of path. The
+ * site's API routes, "/api" and "/api/..." (never a page whose path merely
+ * starts with "api", such as "/apiary"): payment webhooks, cron runs and the
+ * site's own server-side calls must keep working, and the password page posts
+ * to one of them. And the build's hashed scripts and styles under
+ * "/_next/static/", which every page loads: the text written into the site's
+ * pages is in them, so the wall does not keep that text private. The bare '/'
+ * entry is required because Next.js does not run a negative-lookahead matcher
+ * for the root path.
  */
-export const WALL_MATCHER = `['/', '/((?!api|_next/static).*)']`
+export const WALL_MATCHER_ENTRIES: ReadonlyArray<string> = [
+  '/',
+  '/((?!api(?:/|$)|_next/static/).*)',
+]
+export const WALL_MATCHER = `[${WALL_MATCHER_ENTRIES.map((entry) => `'${entry}'`).join(', ')}]`

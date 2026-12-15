@@ -97,7 +97,9 @@ describe('data API — the WHERE clause of an UPDATE or DELETE', () => {
   ) => { clause: string }
 
   it('uses the strict clause for every UPDATE and DELETE', () => {
-    expect(code.match(/buildWhereClause\([^)]*\{ strict: true \}\)/g)).toHaveLength(2)
+    expect(
+      code.match(/buildWhereClause\([^)]*\{ strict: true, ownerScope: ownerScope \}\)/g)
+    ).toHaveLength(2)
   })
 
   it('refuses a filter with no value instead of leaving it out', () => {

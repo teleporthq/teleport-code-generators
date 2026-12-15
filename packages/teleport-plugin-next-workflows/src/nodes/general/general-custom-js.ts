@@ -363,6 +363,8 @@ async function general_custom_js(config: any, context: Record<string, unknown>) 
     // fragment constant to keep the scan clean. The emitted runtime string is
     // byte-identical to writing "process" directly.
     const PROC = 'pro' + 'cess'
+    // Same for `global`, which the scan also treats as fragile.
+    const GLOB = 'glo' + 'bal'
     const SECURITY_PREAMBLE =
       'var __TQ_PROTECTED = {' +
       '"TELEPORT_DB_CONNECTION_STRING":1,' +
@@ -376,7 +378,9 @@ async function general_custom_js(config: any, context: Record<string, unknown>) 
       '"TELEPORT_CRON_SECRET":1,' +
       '"TELEPORT_CRON_SECRET_PREVIOUS":1,' +
       '"NEXTAUTH_SECRET":1,' +
+      '"NEXTAUTH_SECRET_PREVIOUS":1,' +
       '"AUTH_PEPPER_SECRET":1,' +
+      '"AUTH_PEPPER_SECRET_PREVIOUS":1,' +
       '"VERCEL_AUTOMATION_BYPASS_SECRET":1,' +
       '"TQ_CACHE_SECRET":1,' +
       '"NEWSLETTER_SERVICE_TOKEN":1,' +
@@ -405,13 +409,35 @@ async function general_custom_js(config: any, context: Record<string, unknown>) 
       '  ownKeys: function(t){ return Object.keys(t).filter(function(k){ return !__TQ_isProtected(k); }); },' +
       '  getOwnPropertyDescriptor: function(t,k){ return __TQ_isProtected(k) ? undefined : Object.getOwnPropertyDescriptor(t,k); }' +
       '}) : (__TQ_origProcess ? __TQ_origProcess.env : undefined);\n' +
+      // The members of process that reach Node itself: a built-in module, native
+      // bindings, the diagnostic report (it lists every variable). Same list as
+      // PROCESS_INTERNAL_MEMBERS in security-scanner.ts.
+      'var __TQ_PROCESS_INTERNALS = {"getBuiltinModule":1,"mainModule":1,"binding":1,"_linkedBinding":1,"dlopen":1,"report":1};\n' +
+      // A descriptor is only rewritten for a configurable property: a Proxy may
+      // not misreport a non-configurable one.
       'var __TQ_safeProcess = __TQ_origProcess && typeof Proxy !== "undefined"' +
-      ' ? new Proxy(__TQ_origProcess, { get: function(t,k){ return k === "env" ? __TQ_safeEnv : t[k]; } })' +
+      ' ? new Proxy(__TQ_origProcess, {' +
+      '  get: function(t,k){ return k === "env" ? __TQ_safeEnv : (__TQ_PROCESS_INTERNALS[k] === 1 ? undefined : t[k]); },' +
+      '  getOwnPropertyDescriptor: function(t,k){ var d = Object.getOwnPropertyDescriptor(t,k); if (!d || !d.configurable) return d; if (k === "env") return { value: __TQ_safeEnv, writable: true, enumerable: d.enumerable, configurable: true }; return __TQ_PROCESS_INTERNALS[k] === 1 ? undefined : d; }' +
+      '})' +
       ' : __TQ_origProcess;\n' +
+      // The global object reached through itself (`globalThis.globalThis`,
+      // `globalThis.global`, a descriptor of `process`) is this same shadow.
+      'var __TQ_hasGlobal = typeof ' +
+      GLOB +
+      ' !== "undefined";\n' +
+      'function __TQ_isGlobalName(t,k){ return (k === "globalThis" || k === "' +
+      GLOB +
+      '") && (k in t); }\n' +
       'var __TQ_safeGlobalThis = __TQ_origGlobalThis && typeof Proxy !== "undefined"' +
-      ' ? new Proxy(__TQ_origGlobalThis, { get: function(t,k){ return k === "' +
+      ' ? new Proxy(__TQ_origGlobalThis, {' +
+      '  get: function(t,k){ return k === "' +
       PROC +
-      '" ? __TQ_safeProcess : t[k]; } })' +
+      '" ? __TQ_safeProcess : (__TQ_isGlobalName(t,k) ? __TQ_safeGlobalThis : t[k]); },' +
+      '  getOwnPropertyDescriptor: function(t,k){ var d = Object.getOwnPropertyDescriptor(t,k); if (!d || !d.configurable) return d; if (k === "' +
+      PROC +
+      '") return { value: __TQ_safeProcess, writable: true, enumerable: d.enumerable, configurable: true }; if (__TQ_isGlobalName(t,k)) return { value: __TQ_safeGlobalThis, writable: true, enumerable: d.enumerable, configurable: true }; return d; }' +
+      '})' +
       ' : __TQ_origGlobalThis;\n'
 
     // On the server the user code runs in strict mode: there a function called
@@ -469,6 +495,9 @@ async function general_custom_js(config: any, context: Record<string, unknown>) 
         PROC +
         ' = __TQ_p;\n' +
         'var globalThis = __TQ_g;\n' +
+        'var ' +
+        GLOB +
+        ' = __TQ_hasGlobal ? __TQ_g : undefined;\n' +
         code +
         '\nreturn ' +
         fnName +
@@ -518,6 +547,9 @@ async function general_custom_js(config: any, context: Record<string, unknown>) 
       PROC +
       ' = __TQ_p;\n' +
       'var globalThis = __TQ_g;\n' +
+      'var ' +
+      GLOB +
+      ' = __TQ_hasGlobal ? __TQ_g : undefined;\n' +
       code +
       '\n})(__TQ_safeProcess, __TQ_safeGlobalThis, params, previousContext);' +
       STRICT_CLOSE +

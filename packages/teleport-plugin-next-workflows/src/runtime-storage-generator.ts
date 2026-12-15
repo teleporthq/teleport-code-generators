@@ -492,8 +492,9 @@ module.exports = async function handler(req, res) {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
+  // A page of another site never uploads with the visitor's session.
   if (!${SAME_ORIGIN_REQUEST_FUNCTION}(req)) {
-    res.status(403).json({ error: 'Forbidden' });
+    refuse(res, 403, 'FORBIDDEN', 'This upload must come from this site.');
     return;
   }
 

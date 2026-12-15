@@ -24,7 +24,14 @@
  *     has no sensible cross-language reading;
  *   - ordering by a translatable column orders by the REQUEST's language,
  *     falling back to the base column exactly like the transform does:
- *     `COALESCE(NULLIF("es_name", ''), "name")`.
+ *     `COALESCE(NULLIF("es_name", ''), "name")`;
+ *   - a request in a language ranks the rows whose value IN THAT LANGUAGE is
+ *     the one asked for first (`localizedMatchRank`). Matching every language
+ *     finds a row whose Spanish slug is another row's English slug too, and a
+ *     details page reads one row: `/blog/hola-mundo` has to be the English
+ *     post with that slug, not the post that is "Hola Mundo" in Spanish. The
+ *     details page then sends a row found by another language's value to its
+ *     own address in the page's language (teleport-plugin-next-static-props).
  *
  * Which columns take part is decided at GENERATION time from the table's
  * schema and the project's languages — never by prefix-sniffing column names,
@@ -97,7 +104,9 @@ export const generateLocalizedColumnsHelper = (families: LocalizedColumnMap): st
     '// Equality on a translatable column matches the value in ANY language, so a',
     '// localized slug resolves whichever locale the URL is under. Answers null',
     '// for every other column and operand, leaving them to the ordinary branches.',
-    'function localizedEqualityClause(field, operand, value, pushParam) {',
+    '// onSingleValue(field, param) hears of a one-value match (an address), with',
+    '// the bound parameter, for localizedMatchRank.',
+    'function localizedEqualityClause(field, operand, value, pushParam, onSingleValue) {',
     '  var copies = LOCALIZED_COLUMNS[field]',
     "  if (!copies || operand !== '=' || value === null || value === undefined) return null",
     '  // An empty set means "no filter", as it does in the ordinary array branch.',
@@ -107,6 +116,7 @@ export const generateLocalizedColumnsHelper = (families: LocalizedColumnMap): st
     '    if (Object.prototype.hasOwnProperty.call(copies, locale)) columns.push(copies[locale])',
     '  }',
     '  var param = Array.isArray(value) ? pushParam(value.map(String)) : pushParam(value)',
+    "  if (!Array.isArray(value) && typeof onSingleValue === 'function') onSingleValue(field, param)",
     '  var clauses = []',
     '  for (var i = 0; i < columns.length; i++) {',
     '    clauses.push(',
@@ -129,6 +139,26 @@ export const generateLocalizedColumnsHelper = (families: LocalizedColumnMap): st
     '    if (Object.prototype.hasOwnProperty.call(copies, locale)) columns.push(quoteLocalizedColumn(copies[locale]))',
     '  }',
     '  return columns',
+    '}',
+    '',
+    "// How well a row's value of a translatable column matches one equality in the",
+    "// request's language: 0 when its own copy holds the value, 1 when it has no",
+    '// copy and the base column holds it (the address a listing in that language',
+    '// links to), 2 when only another language holds it. Ordered by first, so a',
+    "// one-row read takes the row the address names in the page's language. Null",
+    '// for a field with no copies, a request with no locale or a list of values.',
+    'function localizedMatchRank(field, param, locale) {',
+    '  var copies = LOCALIZED_COLUMNS[field]',
+    "  if (!copies || typeof locale !== 'string' || !locale) return null",
+    '  var base = quoteLocalizedColumn(field)',
+    '  var copy = Object.prototype.hasOwnProperty.call(copies, locale) ? copies[locale] : null',
+    "  if (!copy) return '(CASE WHEN ' + base + ' = ' + param + ' THEN 0 ELSE 2 END)'",
+    '  var own = quoteLocalizedColumn(copy)',
+    '  return (',
+    "    '(CASE WHEN ' + own + ' = ' + param + ' THEN 0' +",
+    "    \" WHEN COALESCE(\" + own + \", '') = '' AND \" + base + ' = ' + param + ' THEN 1' +",
+    "    ' ELSE 2 END)'",
+    '  )',
     '}',
     '',
     "// ORDER BY a translatable column in the request's language, falling back to",

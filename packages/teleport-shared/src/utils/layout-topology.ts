@@ -56,17 +56,34 @@ export const isStaticFlexOrGridDisplay = (
   display: UIDLStyleValue | UIDLStyleSheetContent | undefined
 ): boolean => display?.type === 'static' && FLEX_OR_GRID_DISPLAYS.has(String(display.content))
 
+/** A class: flex or grid in its base rule, or at any screen size or state it has a rule for. */
+const isFlexOrGridStyleSet = (styleSet: UIDLStyleSetDefinition | undefined): boolean =>
+  !!styleSet &&
+  (isStaticFlexOrGridDisplay(styleSet.content?.display) ||
+    (styleSet.conditions || []).some((condition) =>
+      isStaticFlexOrGridDisplay(condition.content?.display)
+    ))
+
 /**
- * Does this node lay its children out as flex/grid items?
+ * Does this node lay its children out as flex/grid items, at any screen size?
  *
- * The display can come from an inline style or — far more common in generated
- * projects — from a project-referenced style class. Abilities are resolved
- * before referenced styles are flattened, so the style set has to be consulted
- * directly; pass `options.projectStyleSet?.styleSetDefinitions`.
+ * The display can come from the element's own style, from one of its own
+ * screen-size or state overrides, from a project class (its base rule or one
+ * of its conditions) or from a style set of the component the node is in.
+ * Abilities are resolved before referenced styles are flattened, so the style
+ * sets have to be consulted directly; pass
+ * `options.projectStyleSet?.styleSetDefinitions` and the component's own
+ * `styleSetDefinitions`.
+ *
+ * "At any screen size" on purpose. The editor draws no wrapper at all, so a
+ * box-less wrapper is the closer picture at every width; a wrapper kept as a
+ * box because the parent is a grid only on phones became the grid item there,
+ * and the placement on the element inside it stopped applying.
  */
 export const isFlexOrGridContainer = (
   node: UIDLElementNode | undefined,
-  styleSetDefinitions?: Record<string, UIDLStyleSetDefinition>
+  styleSetDefinitions?: Record<string, UIDLStyleSetDefinition>,
+  componentStyleSetDefinitions?: Record<string, UIDLStyleSetDefinition>
 ): boolean => {
   if (!node) {
     return false
@@ -76,16 +93,24 @@ export const isFlexOrGridContainer = (
     return true
   }
 
-  const referencedStyles = node.content.referencedStyles
-  if (!referencedStyles || !styleSetDefinitions) {
-    return false
-  }
-
-  return Object.values(referencedStyles).some((referencedStyle) => {
-    if (referencedStyle.content.mapType !== 'project-referenced') {
-      return false
+  return Object.values(node.content.referencedStyles || {}).some((referencedStyle) => {
+    const reference = referencedStyle.content
+    if (reference.mapType === 'inlined') {
+      return isStaticFlexOrGridDisplay(reference.styles?.display)
     }
-    const styleSet = styleSetDefinitions[referencedStyle.content.referenceId]
-    return isStaticFlexOrGridDisplay(styleSet?.content?.display)
+    if (reference.mapType === 'project-referenced') {
+      return isFlexOrGridStyleSet(styleSetDefinitions?.[reference.referenceId])
+    }
+    if (reference.mapType === 'component-referenced' && componentStyleSetDefinitions) {
+      const { content } = reference
+      if (content.type !== 'dynamic') {
+        return false
+      }
+      // A variant picked by a prop can be any of the component's style sets.
+      return content.content.referenceType === 'comp'
+        ? isFlexOrGridStyleSet(componentStyleSetDefinitions[content.content.id])
+        : Object.values(componentStyleSetDefinitions).some(isFlexOrGridStyleSet)
+    }
+    return false
   })
 }

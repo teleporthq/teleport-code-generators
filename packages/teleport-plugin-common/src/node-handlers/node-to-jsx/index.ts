@@ -18,7 +18,7 @@ import {
   UIDLRawValue,
   UIDLDependency,
 } from '@teleporthq/teleport-types'
-import { UIDLUtils, StringUtils } from '@teleporthq/teleport-shared'
+import { UIDLUtils, StringUtils, BoundHtmlTrust } from '@teleporthq/teleport-shared'
 import {
   ConditionalIdentifier,
   JSXASTReturnType,
@@ -62,6 +62,13 @@ import {
 } from '../../utils/ast-utils'
 import { createJSXTag, createSelfClosingJSXTag } from '../../builders/ast-builders'
 import { DEFAULT_JSX_OPTIONS } from './constants'
+import {
+  BOUND_HTML_SANITIZER_NAME,
+  BOUND_MARKDOWN_CREATE_ELEMENT_NAME,
+  BOUND_MARKDOWN_OPTIONS_NAME,
+  boundHtmlSanitizerSource,
+  boundMarkdownOptionsSource,
+} from './bound-html-sanitizer'
 import { ASTBuilders, ASTUtils } from '../..'
 import ParsedASTNode from '../../utils/parsed-ast'
 
@@ -984,7 +991,13 @@ const generateElementNode: NodeToJSX<UIDLElementNode, types.JSXElement> = (
       markdownExpr = resolveDynamicReferenceExpression(markdownChild, childParams, options)
     }
     if (markdownExpr) {
-      injectMarkdownExpression(elementTag, markdownExpr, '', childParams)
+      injectMarkdownExpression(
+        elementTag,
+        markdownExpr,
+        '',
+        childParams,
+        markdownChild.type === 'expr' || needsSanitizer(markdownChild, options)
+      )
       markdownChildrenHandled = true
     }
   }
@@ -1084,6 +1097,16 @@ const addAttributesToJSXTag = (
 
     // Skip code-gen directives - handled in generateElementNode
     if (attrKey === 'data-store-values-state') {
+      return
+    }
+
+    // The editor's settings configure an editor; a rich text mapped to a plain
+    // element (no editor in the target) has none, and React rejects them on a DOM tag.
+    if (
+      elementName === 'rich-text-editor-node' &&
+      (attrKey === 'quillTheme' || attrKey === 'quillFormats') &&
+      isIntrinsicJSXTag(elementTag)
+    ) {
       return
     }
 
@@ -1678,6 +1701,7 @@ const generateCMSNode: NodeToJSX<UIDLCMSListNode | UIDLCMSItemNode, types.JSXEle
             generateNode(success, params, {
               ...options,
               localIdentifier: renderPropIdentifier,
+              boundHtml: boundHtmlScopeInside(node.type, node.content, options),
             })[0] as types.JSXElement
           )
         )
@@ -1692,7 +1716,10 @@ const generateCMSNode: NodeToJSX<UIDLCMSListNode | UIDLCMSItemNode, types.JSXEle
         types.jsxExpressionContainer(
           types.arrowFunctionExpression(
             [types.identifier('params')],
-            generateNode(success, params, options)[0] as types.JSXElement
+            generateNode(success, params, {
+              ...options,
+              boundHtml: boundHtmlScopeInside(node.type, node.content, options),
+            })[0] as types.JSXElement
           )
         )
       )
@@ -1894,6 +1921,7 @@ const generateDataSourceNode: NodeToJSX<
         ...options.dynamicReferencePrefixMap,
         ctx: renderPropIdentifier,
       },
+      boundHtml: boundHtmlScopeInside(node.type, node.content, options),
     }
     const childrenNodes = children.flatMap((child) => generateNode(child, params, childOptions))
     const renderFunction = types.arrowFunctionExpression(
@@ -2062,6 +2090,7 @@ const generateRepeatNode: NodeToJSX<UIDLRepeatNode, types.JSXExpressionContainer
   const contentASTs = generateNode(repeatContent, params, {
     ...options,
     localIdentifier: iteratorName,
+    boundHtml: boundHtmlScopeInside(node.type, node.content, options),
   }) as types.JSXElement[]
 
   const localIteratorPrefix = options.dynamicReferencePrefixMap.local
@@ -2273,6 +2302,7 @@ const generateCMSListRepeaterNode: NodeToJSX<UIDLCMSListRepeaterNode, JSXASTRetu
       ...options.dynamicReferencePrefixMap,
       ctx: node.content.renderPropIdentifier,
     },
+    boundHtml: boundHtmlScopeInside(node.type, node.content, options),
   })[0] as types.JSXElement
 
   // Create key as template literal: `${item?.id}${index}`
@@ -2481,7 +2511,13 @@ const applyDynamicHtmlInjection = (
   const dynamicExpr = resolveDynamicReferenceExpression(rawValue.dynamic, params, options)
   const fallbackContent = rawValue.fallback || rawValue.content
   const fallbackExpr = types.stringLiteral(fallbackContent)
-  const valueExpr = types.logicalExpression('||', dynamicExpr, fallbackExpr)
+  const valueExpr = types.logicalExpression(
+    '||',
+    needsSanitizer(rawValue.dynamic, options)
+      ? sanitizeBoundHtml(dynamicExpr, params)
+      : dynamicExpr,
+    fallbackExpr
+  )
 
   ;(elementTag.openingElement.name as types.JSXIdentifier).name = 'span'
   if (elementTag.closingElement) {
@@ -2507,12 +2543,63 @@ const applyDynamicHtmlInjection = (
   })
 }
 
+/** Adds a module-level constant to the component once, by name. */
+const hoistConstantOnce = (params: JSXGenerationParams, name: string, source: string) => {
+  if (!params.hoistedConstants.some((constant) => constant.name === name)) {
+    params.hoistedConstants.push({ name, expression: ASTUtils.parseJSExpressionAsAST(source) })
+  }
+}
+
+/**
+ * Whether a bound HTML value goes through the sanitizer: when a visitor may
+ * have written it, or nothing traces where it comes from. Content the site's
+ * team wrote (its own tables' columns, its CMS, a details page's row) is
+ * injected as written, as it always was. Without the project's picture (a
+ * component generated on its own) every bound value is sanitized.
+ */
+const needsSanitizer = (reference: unknown, options: JSXGenerationOptions): boolean =>
+  !options.boundHtml ||
+  !BoundHtmlTrust.isTrustedHtml(
+    options.boundHtml.trust,
+    BoundHtmlTrust.sourcesOfReference(options.boundHtml, reference)
+  )
+
+/** The scope inside a data provider or repeater: its rows are what `local` and `ctx` read. */
+const boundHtmlScopeInside = (
+  type: string,
+  content: unknown,
+  options: JSXGenerationOptions
+): BoundHtmlTrust.BoundHtmlScope | undefined =>
+  options.boundHtml
+    ? BoundHtmlTrust.innerScope(type, content as Record<string, unknown>, options.boundHtml) ||
+      options.boundHtml
+    : undefined
+
+/**
+ * A bound HTML value a visitor may have written goes through the sanitizer
+ * the component carries (`bound-html-sanitizer.ts`) before it is injected.
+ * Static HTML the team typed is never wrapped.
+ */
+const sanitizeBoundHtml = (
+  expression: types.Expression,
+  params: JSXGenerationParams
+): types.Expression => {
+  hoistConstantOnce(params, BOUND_HTML_SANITIZER_NAME, boundHtmlSanitizerSource())
+  return types.callExpression(types.identifier(BOUND_HTML_SANITIZER_NAME), [expression])
+}
+
 const applyStaticMarkdownInjection = (
   elementTag: types.JSXElement,
   rawValue: UIDLRawValue,
   params: JSXGenerationParams
 ) => {
-  injectMarkdownExpression(elementTag, types.stringLiteral(rawValue.content || ''), '', params)
+  injectMarkdownExpression(
+    elementTag,
+    types.stringLiteral(rawValue.content || ''),
+    '',
+    params,
+    false
+  )
 }
 
 const applyDynamicMarkdownInjection = (
@@ -2523,7 +2610,13 @@ const applyDynamicMarkdownInjection = (
 ) => {
   const dynamicExpr = resolveDynamicReferenceExpression(rawValue.dynamic, params, options)
   const fallbackContent = rawValue.fallback || rawValue.content
-  injectMarkdownExpression(elementTag, dynamicExpr, fallbackContent, params)
+  injectMarkdownExpression(
+    elementTag,
+    dynamicExpr,
+    fallbackContent,
+    params,
+    needsSanitizer(rawValue.dynamic, options)
+  )
 }
 
 /**
@@ -2546,7 +2639,8 @@ const injectMarkdownExpression = (
   elementTag: types.JSXElement,
   expression: types.Expression,
   fallbackContent: string,
-  params: JSXGenerationParams
+  params: JSXGenerationParams,
+  sanitize: boolean
 ) => {
   // markdown-to-jsx requires a string child; guard dynamic expressions with a fallback so
   // a nullish CMS value renders as empty rather than throwing. Static literals need no guard.
@@ -2568,6 +2662,69 @@ const injectMarkdownExpression = (
     path: 'markdown-to-jsx',
     version: '7.7.12',
   }
+
+  // A bound value a visitor may have written renders its raw HTML through the
+  // sanitizer's lists.
+  if (sanitize) {
+    hoistConstantOnce(params, BOUND_HTML_SANITIZER_NAME, boundHtmlSanitizerSource())
+    hoistConstantOnce(params, BOUND_MARKDOWN_OPTIONS_NAME, boundMarkdownOptionsSource())
+    params.dependencies[BOUND_MARKDOWN_CREATE_ELEMENT_NAME] = {
+      type: 'library',
+      path: 'react',
+      version: '>=16.8.0',
+      meta: { namedImport: true, originalName: 'createElement' },
+    }
+    elementTag.openingElement.attributes.push(
+      types.jsxAttribute(
+        types.jsxIdentifier('options'),
+        types.jsxExpressionContainer(types.identifier(BOUND_MARKDOWN_OPTIONS_NAME))
+      )
+    )
+  }
+}
+
+/** A DOM tag (`div`), as opposed to a component (`RichTextEditor`): React's own rule. */
+const isIntrinsicJSXTag = (elementTag: types.JSXElement) => {
+  const tagName = elementTag.openingElement.name
+  return types.isJSXIdentifier(tagName) && /^[a-z]/.test(tagName.name)
+}
+
+/**
+ * A rich text in a target with no editor component (plain React, Preact: the
+ * element maps to a `div`) shows its markup as its content. Handed over as a
+ * `value`, a `div` showed an empty box. The same value the Next editor shows:
+ * the stored markup, or a bound value with its fallback until it arrives.
+ */
+const applyRichTextMarkupAsContent = (
+  elementTag: types.JSXElement,
+  rawValue: UIDLRawValue,
+  params: JSXGenerationParams,
+  options: JSXGenerationOptions
+) => {
+  const markupExpr = rawValue.dynamic
+    ? types.logicalExpression(
+        '||',
+        needsSanitizer(rawValue.dynamic, options)
+          ? sanitizeBoundHtml(
+              resolveDynamicReferenceExpression(rawValue.dynamic, params, options),
+              params
+            )
+          : resolveDynamicReferenceExpression(rawValue.dynamic, params, options),
+        types.stringLiteral(rawValue.fallback || rawValue.content || '')
+      )
+    : types.stringLiteral(rawValue.content || '')
+
+  elementTag.openingElement.selfClosing = true
+  elementTag.closingElement = null
+  elementTag.children = []
+  elementTag.openingElement.attributes.push(
+    types.jsxAttribute(
+      types.jsxIdentifier('dangerouslySetInnerHTML'),
+      types.jsxExpressionContainer(
+        types.objectExpression([types.objectProperty(types.identifier('__html'), markupExpr)])
+      )
+    )
+  )
 }
 
 /**
@@ -2583,6 +2740,11 @@ const applyRichTextEditorRawAttribute = (
   params: JSXGenerationParams,
   options: JSXGenerationOptions
 ) => {
+  if (attrKey === 'html' && isIntrinsicJSXTag(elementTag)) {
+    applyRichTextMarkupAsContent(elementTag, rawValue, params, options)
+    return
+  }
+
   if (attrKey === 'html' && params.formStoreStateName) {
     return
   }

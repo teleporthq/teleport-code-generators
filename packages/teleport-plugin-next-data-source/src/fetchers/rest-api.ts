@@ -4,6 +4,7 @@ import {
   generateSortFilterHelperCode,
   generateSafeJSONParseCode,
   generateFilterTreeHelpersCode,
+  replaceSecretReference,
 } from '../utils'
 import { generateSearchRankHelperCode } from '../search-relevance'
 import {
@@ -53,28 +54,58 @@ interface Authorization {
   }
 }
 
+const SECRET_REFERENCE_PREFIX = 'teleporthq.secrets.'
+
+/**
+ * A credential as a JavaScript expression: a stored secret
+ * (`teleporthq.secrets.<NAME>`) reads its environment variable, so the key is
+ * not in the route source; a typed value is a quoted string literal, so no
+ * quote or line break in it can become code.
+ */
+const credentialExpression = (value: unknown): string =>
+  replaceSecretReference(value === undefined || value === null ? '' : String(value))
+
 const generateAuthCode = (authorization: Authorization): string => {
   if (!authorization || authorization.type === 'none') {
     return ''
   }
 
-  const { type, credentials } = authorization
+  const { type } = authorization
+  const credentials = authorization.credentials || {}
 
   switch (type) {
     case 'api-key':
       // The same header the editor's data fetcher sends, so a source that works
       // on the canvas works on the live site.
-      return `headers['X-API-Key'] = '${credentials.apiKey}'`
+      return `headers['X-API-Key'] = ${credentialExpression(credentials.apiKey)}`
     case 'bearer-token':
     case 'jwt-bearer':
-      return `headers['Authorization'] = 'Bearer ${credentials.token}'`
+      return `headers['Authorization'] = 'Bearer ' + ${credentialExpression(credentials.token)}`
     case 'basic-auth':
-      return `headers['Authorization'] = 'Basic ' + Buffer.from('${credentials.username}:${credentials.password}').toString('base64')`
+      return `headers['Authorization'] = 'Basic ' + Buffer.from(${credentialExpression(
+        credentials.username
+      )} + ':' + ${credentialExpression(credentials.password)}).toString('base64')`
     case 'oauth2':
-      return `headers['Authorization'] = 'Bearer ${credentials.clientSecret}'`
+      return `headers['Authorization'] = 'Bearer ' + ${credentialExpression(
+        credentials.clientSecret
+      )}`
     default:
       return ''
   }
+}
+
+/** The configured headers; one holding a stored secret reads it from the environment. */
+const headersExpression = (headers: Record<string, string> = {}): string => {
+  const entries = Object.entries(headers)
+  const readsSecret = entries.some(
+    ([, value]) => typeof value === 'string' && value.startsWith(SECRET_REFERENCE_PREFIX)
+  )
+  if (!readsSecret) {
+    return JSON.stringify(headers)
+  }
+  return `{ ${entries
+    .map(([key, value]) => `${JSON.stringify(key)}: ${replaceSecretReference(value)}`)
+    .join(', ')} }`
 }
 
 interface RESTAPIConfig {
@@ -144,7 +175,7 @@ export default async function handler(req, res) {
     const url = ${JSON.stringify(buildRequestURL(restConfig.url, restConfig.queryParams))}
     const method = ${JSON.stringify(restConfig.method || 'GET')}
     
-    const headers = ${JSON.stringify(restConfig.headers || {})}
+    const headers = ${headersExpression(restConfig.headers)}
     ${authCode}
     
     const options = {

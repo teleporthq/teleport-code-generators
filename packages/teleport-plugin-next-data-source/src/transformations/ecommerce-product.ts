@@ -6,6 +6,7 @@ import {
   StorefrontTax,
 } from '@teleporthq/teleport-shared'
 import { generateCategoryTaxonomyCode } from './category-taxonomy'
+import type { ContentLocalization } from '../content-localization'
 
 /**
  * Everything the product transform needs baked in at export time, beyond the
@@ -40,6 +41,12 @@ export interface EcommerceProductTransformOptions {
    * locale-less address). Absent, the transform is exactly what it was.
    */
   productPages?: UIDLEcommerceProductPages
+  /**
+   * The site's languages: a site in several carries each product's slug per
+   * language (`slugByLocale`), the addresses its page's hreflang links and the
+   * language switcher name. Absent, the transform is exactly what it was.
+   */
+  localization?: ContentLocalization
 }
 
 /**
@@ -107,6 +114,10 @@ export const generateEcommerceProductTransformationCode = (
     options.storefrontTaxRate ?? 0
   )
   const allowBackordersLiteral = options.allowBackorders === true ? 'true' : 'false'
+  const localeList = options.localization
+    ? [options.localization.mainLocale, ...options.localization.secondaryLocales]
+    : []
+  const localized = localeList.length > 1
 
   return `
 ${taxHelperCode}
@@ -117,7 +128,13 @@ ${ProductRatings.generateProductRatingHelperCode()}
 // Baked from the merchant's stock settings: TRUE when stock never blocks a
 // purchase (stock management off OR backorders allowed). Regenerating the
 // project refreshes it — do not hand-edit. See EcommerceProductTransformOptions.
-var ALLOW_BACKORDERS = ${allowBackordersLiteral}
+var ALLOW_BACKORDERS = ${allowBackordersLiteral}${
+    localized
+      ? `
+// Every site language, the main one first: the languages slugByLocale names.
+var PRODUCT_LOCALES = ${JSON.stringify(localeList)}`
+      : ''
+  }
 ${options.productPages ? generateProductPagesCode(options.productPages) : ''}
 ${generateCategoryTaxonomyCode('PRODUCT_CATEGORIES_BY_ID', options.categories)}
 // The merchant's "Show 3D model by default" toggle, as every backend may hand
@@ -671,7 +688,13 @@ function buildEcommerceProduct(record, options) {
   return {
     id: id,
     name: name,
-    slug: slug,
+    slug: slug,${
+      localized
+        ? `
+    // The product's address in each site language - see localizedSlugByLocale.
+    slugByLocale: localizedSlugByLocale(record, PRODUCT_LOCALES, mainLang),`
+        : ''
+    }
     description: description,
     descriptionText: descriptionText,
     price: price,

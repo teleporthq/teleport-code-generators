@@ -7,14 +7,17 @@ import {
   PLATFORM_ENV_NAME_PATTERN,
   INTEGRATION_ENV_NAME_PATTERN,
   SANDBOX_ESCAPE_PATTERNS,
+  PROCESS_INTERNAL_MEMBERS,
 } from '../src/security-scanner'
+import { AuthorCodeShadow } from '@teleporthq/teleport-shared'
 import { generalCustomJs } from '../src/nodes/general/general-custom-js'
 
 /**
  * The custom-JS security lists are kept in several copies, one per checkpoint:
  * the editor (teleport-gui `workflow-schema`), the publish gate
  * (teleport-services-worker), the codegen gate (`security-scanner.ts`) and the
- * runtime `process` shadow inlined in the custom-JS handler. A name or a
+ * runtime `process` shadow inlined in the custom-JS handler and the one other
+ * compiled author text reads (teleport-shared `author-code-shadow.ts`). A name or a
  * pattern added to one and not the others is a hole at that checkpoint, so
  * this spec reads every copy by path and fails when they drift. It also holds
  * the rule that every secret TeleportHQ keeps for the site (the system-managed
@@ -100,6 +103,7 @@ const CODEGEN = {
   platformPattern: patternOf(PLATFORM_ENV_NAME_PATTERN),
   integrationPattern: patternOf(INTEGRATION_ENV_NAME_PATTERN),
   escapes: describePatterns(SANDBOX_ESCAPE_PATTERNS),
+  processInternals: [...PROCESS_INTERNAL_MEMBERS],
 }
 
 /**
@@ -171,6 +175,49 @@ describe('the runtime process shadow in general-custom-js', () => {
     )
     expect(handler).toContain('__TQ_PROTECTED_INTEGRATION_RE.test(k)')
   })
+
+  it('hides exactly the members of process that reach Node itself', () => {
+    const literal = /var __TQ_PROCESS_INTERNALS = \{([^}]*)\};/.exec(handler)
+    expect(literal).not.toBeNull()
+    const hidden = ((literal as RegExpExecArray)[1].match(/"[^"]+":1/g) || []).map((entry) =>
+      entry.slice(1, entry.indexOf('"', 1))
+    )
+    expect(hidden).toEqual(CODEGEN.processInternals)
+  })
+})
+
+// The copy in teleport-shared (`author-code-shadow.ts`): the shadow the other
+// compiled author text reads (executor expressions, transform-array, the
+// JavaScript data source, invoice expressions). That package cannot import
+// this one, so it keeps its own lists.
+describe('the author-code shadow (teleport-shared)', () => {
+  const shared = AuthorCodeShadow
+  const source = shared.generateAuthorCodeShadowSource()
+  const lookupOf = (name: string) => {
+    const literal = new RegExp(`var ${name} = \\{([^}]*)\\};`).exec(source)
+    expect(literal).not.toBeNull()
+    return ((literal as RegExpExecArray)[1].match(/"[^"]+":1/g) || []).map((entry) =>
+      entry.slice(1, entry.indexOf('"', 1))
+    )
+  }
+
+  it('protects the same env names and patterns', () => {
+    expect([...shared.AUTHOR_CODE_PROTECTED_ENV_NAMES]).toEqual(CODEGEN.names)
+    expect(patternOf(shared.AUTHOR_CODE_PROTECTED_ENV_NAME_PATTERN)).toEqual(CODEGEN.pattern)
+    expect(patternOf(shared.AUTHOR_CODE_PLATFORM_ENV_NAME_PATTERN)).toEqual(CODEGEN.platformPattern)
+    expect(patternOf(shared.AUTHOR_CODE_INTEGRATION_ENV_NAME_PATTERN)).toEqual(
+      CODEGEN.integrationPattern
+    )
+    expect([...shared.AUTHOR_CODE_PROCESS_INTERNAL_MEMBERS]).toEqual(CODEGEN.processInternals)
+  })
+
+  it('emits exactly those lists in the shadow source', () => {
+    expect(lookupOf('names')).toEqual(CODEGEN.names)
+    expect(lookupOf('internals')).toEqual(CODEGEN.processInternals)
+    expect(shadowPatternOf(source, 'credential')).toEqual(CODEGEN.pattern)
+    expect(shadowPatternOf(source, 'platform')).toEqual(CODEGEN.platformPattern)
+    expect(shadowPatternOf(source, 'integration')).toEqual(CODEGEN.integrationPattern)
+  })
 })
 
 describeCopiesOf('teleport-gui', GUI)('the editor copies (teleport-gui)', () => {
@@ -195,6 +242,12 @@ describeCopiesOf('teleport-gui', GUI)('the editor copies (teleport-gui)', () => 
   it('refuse the same sandbox escapes', () => {
     expect(describePatterns(loadTs(GUI_FILES.sandboxEscapes).SANDBOX_ESCAPE_PATTERNS)).toEqual(
       CODEGEN.escapes
+    )
+  })
+
+  it('refuse the same members of process', () => {
+    expect(loadTs(GUI_FILES.sandboxEscapes).PROCESS_INTERNAL_MEMBERS).toEqual(
+      CODEGEN.processInternals
     )
   })
 
@@ -225,6 +278,12 @@ describeCopiesOf('teleport-services-worker', WORKER)(
     it('refuse the same sandbox escapes', () => {
       expect(describePatterns(loadTs(WORKER_FILES.sandboxEscapes).SANDBOX_ESCAPE_PATTERNS)).toEqual(
         CODEGEN.escapes
+      )
+    })
+
+    it('refuse the same members of process', () => {
+      expect(loadTs(WORKER_FILES.sandboxEscapes).PROCESS_INTERNAL_MEMBERS).toEqual(
+        CODEGEN.processInternals
       )
     })
 

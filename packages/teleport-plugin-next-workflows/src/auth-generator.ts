@@ -880,6 +880,9 @@ async function consumePasswordReset() { return null; }
 async function passwordResetIsLive() { return false; }
 const PASSWORD_RESET_SUPPORTED = false;`
 
+/** The user stores generatePasswordStoreFunctions writes plain SQL for. */
+const PG_FAMILY_STORES = new Set(['teleport', 'postgresql', 'cockroachdb'])
+
 /**
  * `updateUserPasswordHash(user, newHash, oldHash)` — the sign-in moving a hash
  * onto the project's own pepper. It writes only over the hash it verified, so a
@@ -917,6 +920,28 @@ async function updateUserPasswordHash(user, newHash, oldHash) {
     await client.connect();
     const result = await client.query('UPDATE users SET password = $1 WHERE id = $2 AND password = $3', [newHash, user.id, oldHash]);
     return !!(result && result.rowCount > 0);
+  } finally {
+    try { await client.end(); } catch (_e) {}
+  }
+}
+
+// Sign-out: moves the account's session_version, which every session stamp of
+// the account includes (session-revocation), so a copy of the signed-out token
+// no longer counts, nor does any other session of the account issued before.
+// Only a stamped token names a local account. A users table without the column
+// (42703) keeps today's sign-out, which ends this browser's session only.
+async function endAccountSessions(token) {
+  if (!token || typeof token['${SESSION_STAMP_KEY}'] !== 'string') return false;
+  const id = token.id != null ? token.id : token.sub;
+  if (id == null || String(id) === '') return false;
+  const client = getClient();
+  try {
+    await client.connect();
+    const result = await client.query('UPDATE users SET session_version = COALESCE(session_version, 0) + 1 WHERE id = $1', [String(id)]);
+    return !!(result && result.rowCount > 0);
+  } catch (err) {
+    if (err && (err.code === '42703' || err.code === '22P02')) return false;
+    throw err;
   } finally {
     try { await client.end(); } catch (_e) {}
   }
@@ -1313,6 +1338,10 @@ ${generateSignupLookupFunction(auth.dataSourceType)}`
   // unvouched email never is the visitor's identity, whether or not a local
   // account could be adopted (R15).
   const withOAuthBinding = (auth.providers || []).length > 0
+  // The Postgres family stores session_version beside the account, so a
+  // sign-out there ends the account's sessions on the server too.
+  const endsSessionsOnSignOut =
+    withPassword && PG_FAMILY_STORES.has(String(auth.dataSourceType || ''))
   const passwordSessionCode = withPassword
     ? `${generatePasswordStoreFunctions(auth.dataSourceType)}
 
@@ -1389,17 +1418,22 @@ ${
     ? `        // An OAuth sign-in becomes the local account with its email only when
         // the provider vouches for that email; otherwise it stays a session of
         // its own, without the account's id or role.
-        if (params.account && params.account.type !== 'credentials') {
+${
+  withPassword ? '        let adoptAccount = false;\n' : ''
+}        if (params.account && params.account.type !== 'credentials') {
           if (!(await oauthEmailIsVerified(params.account, params.profile, token))) {
             asDistinctOAuthIdentity(token, params.account);
           }${
             withPassword
               ? ` else {
-            // Vouched for: the next refresh adopts the local account with that
-            // email (its id and role). Until then — and for good when there is
-            // none — the id is the provider's, namespaced where it could equal
-            // a local id.
+            // Vouched for: the refresh below adopts the local account with that
+            // email (its id and role) right away, and the session takes the
+            // account's stamp from its first cookie, so a sign-out or a
+            // password change ends every copy of it. Without such an account
+            // the id stays the provider's, namespaced where it could equal a
+            // local id.
             namespaceOAuthId(token, params.account);
+            adoptAccount = true;
           }`
               : ''
           }
@@ -1413,8 +1447,16 @@ ${
         // role-less for a whole interval, silently failing role-protected
         // routes. Leaving it unstamped means the next session request refreshes
         // exactly as it does today, and the interval applies from there on.
-        return token;
-      }
+${
+  withOAuthBinding && withPassword
+    ? `        // A vouched OAuth sign-in goes on to that refresh now (below).
+        if (!adoptAccount) {
+          return token;
+        }
+`
+    : `        return token;
+`
+}      }
 ${
   withOAuthBinding
     ? `      // A session the provider did not vouch for never takes a local account.
@@ -1483,7 +1525,19 @@ ${withPassword ? `        skip['${SESSION_STAMP_KEY}'] = 1;\n` : ''}${
       return session;
     },
   },
-  session: {
+${
+  endsSessionsOnSignOut
+    ? `  events: {
+    // A sign-out ends the session on the server too (endAccountSessions), not
+    // only the cookie in this browser. NextAuth logs an error here and signs
+    // the browser out all the same.
+    async signOut(message) {
+      await endAccountSessions(message && message.token);
+    },
+  },
+`
+    : ''
+}  session: {
     strategy: 'jwt',
   },
   secret: process.env.NEXTAUTH_SECRET,
@@ -2066,13 +2120,21 @@ const COST_FACTOR = 12;
 const MIN_PASSWORD_LENGTH = ${MIN_PASSWORD_LENGTH};
 const MAX_PASSWORD_BYTES = ${MAX_PASSWORD_BYTES};
 
-// Two peppers. AUTH_PEPPER_SECRET is the project's own random secret, which the
-// deploy step provisions; every new hash uses it. AUTH_PEPPER (the project id,
-// no secret) is the one every hash was made with before it existed: such a hash
-// still verifies, and the sign-in replaces it. Without the secret, hashing and
-// verifying stay on the old pepper — never on none.
+// Three peppers. AUTH_PEPPER_SECRET is the project's own random secret, which
+// the deploy step provisions; every new hash uses it.
+// AUTH_PEPPER_SECRET_PREVIOUS is the secret it replaced when the deploy step
+// rotated it: a hash made with that one still verifies, and the sign-in
+// replaces it. AUTH_PEPPER (the project id, no secret) is the one every hash
+// was made with before the project had a secret: such a hash still verifies,
+// and the sign-in replaces it. Without the secret, hashing and verifying stay
+// on the old pepper — never on none.
 function pepperSecret() {
   var value = process.env.AUTH_PEPPER_SECRET;
+  return typeof value === 'string' && value && value.indexOf('teleporthq.secrets.') !== 0 ? value : '';
+}
+
+function previousPepperSecret() {
+  var value = process.env.AUTH_PEPPER_SECRET_PREVIOUS;
   return typeof value === 'string' && value && value.indexOf('teleporthq.secrets.') !== 0 ? value : '';
 }
 
@@ -2107,7 +2169,8 @@ function standInHash() {
 }
 
 // { ok, needsRehash }: ok when the password matches; needsRehash when it
-// matched through the old pepper while the project has its own.
+// matched through the previous secret, or through the old pepper while the
+// project has its own.
 function checkPassword(password, hash) {
   var known = typeof hash === 'string' && hash !== '';
   var against = known ? hash : standInHash();
@@ -2115,7 +2178,11 @@ function checkPassword(password, hash) {
   if (secret && bcrypt.compareSync(prepare(password, secret), against) && known) {
     return { ok: true, needsRehash: false };
   }
-  // Run on every miss, whatever the hash was.
+  // Both run on every miss, whatever the hash was.
+  var previous = previousPepperSecret();
+  if (previous && previous !== secret && bcrypt.compareSync(prepare(password, previous), against) && known) {
+    return { ok: true, needsRehash: true };
+  }
   if (bcrypt.compareSync(prepare(password, legacyPepper()), against) && known) {
     return { ok: true, needsRehash: !!secret };
   }
@@ -2285,9 +2352,28 @@ function firstHeaderValue(value) {
   return typeof raw === 'string' ? raw.split(',')[0].trim() : '';
 }
 
+// A loopback address, port aside: exactly that name, never one that only
+// starts like it (localhost.example.com).
+function isLoopbackHost(host) {
+  const name = String(host || '').replace(/:[0-9]+$/, '').toLowerCase();
+  return name === 'localhost' || name === '127.0.0.1' || name === '[::1]';
+}
+
 // The origin NextAuth builds its URLs and cookie names from for THIS request:
-// the configured one when it names a real (non-local) domain, else the
-// request's own host and protocol — plain http for a local host.
+// the configured one when it names a real (non-local) domain. Else, on Vercel,
+// the request's own host and protocol: Vercel routes only this deployment's
+// domains to it and writes those headers itself. Anywhere else the Host and
+// X-Forwarded-* headers are whatever the caller sent, so they never name the
+// origin: the configured value stands, except that a local server keeps its
+// own loopback address over plain http (NEXTAUTH_URL at :3000 while the dev
+// server runs on :3001). A site on its own server sets NEXTAUTH_URL. The
+// editor's Preview runs this copy off Vercel on a public address the platform
+// names when it starts the server (TELEPORT_PREVIEW_ORIGIN, set by the worker's
+// preview module; not a header).
+const PREVIEW_ORIGIN = isUsableNextAuthUrl(process.env.TELEPORT_PREVIEW_ORIGIN)
+  ? process.env.TELEPORT_PREVIEW_ORIGIN
+  : '';
+
 function resolveRequestOrigin(req) {
   const configuredIsLocal =
     CONFIGURED_NEXTAUTH_URL.indexOf('localhost') !== -1 ||
@@ -2295,10 +2381,18 @@ function resolveRequestOrigin(req) {
   if (CONFIGURED_NEXTAUTH_URL && !configuredIsLocal) {
     return CONFIGURED_NEXTAUTH_URL;
   }
+  if (PREVIEW_ORIGIN) {
+    return PREVIEW_ORIGIN;
+  }
+  const fallback = CONFIGURED_NEXTAUTH_URL || 'http://localhost:3000';
   const headers = (req && req.headers) || {};
+  if (!process.env.VERCEL) {
+    const ownHost = firstHeaderValue(headers.host);
+    return ownHost && isLoopbackHost(ownHost) ? 'http://' + ownHost : fallback;
+  }
   const host = firstHeaderValue(headers['x-forwarded-host']) || firstHeaderValue(headers.host);
   if (!host) {
-    return CONFIGURED_NEXTAUTH_URL || 'http://localhost:3000';
+    return fallback;
   }
   const proto =
     firstHeaderValue(headers['x-forwarded-proto']) || (isLocalHost(host) ? 'http' : 'https');

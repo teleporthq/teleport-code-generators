@@ -6,7 +6,7 @@ import { createNextInternationalizationPlugin } from '../src/internationalizatio
  * A language switcher can show a flag before each language's name. The flag carries the same
  * link as the name (the iterated locale code), so a click on it switches the language too: the
  * internationalization plugin has to make it the same Next.js locale switch, an `<img>` inside
- * `<Link href={router.asPath} locale={…}>`, and not a link to the relative path "fr".
+ * `<Link href={…} locale={…}>`, and not a link to the relative path "fr".
  */
 
 const localeLink = {
@@ -81,11 +81,18 @@ describe('a language switcher flag', () => {
     })
     const code = (files as GeneratedFile[]).find((file) => file.fileType === 'js')?.content ?? ''
 
-    expect(
-      code.match(/<Link href=\{router\.asPath\} locale=\{languageOption\?\.short\}>/g)
-    ).toHaveLength(2)
-    expect(code).toMatch(
-      /<Link href=\{router\.asPath\} locale=\{languageOption\?\.short\}>\s*<a>\s*<img[^>]*src=\{languageOption\?\.flag\}/
+    // Whitespace and trailing commas removed, so prettier's wrapping does not matter.
+    const compact = code.replace(/\s+/g, '').replace(/,([}\]])/g, '$1')
+    const localeSwitch =
+      '<Linkhref={tqLocaleParams?.[languageOption?.short]' +
+      '?{pathname:router.pathname,query:{...router.query,...tqLocaleParams[languageOption?.short]}}' +
+      ':router.asPath}locale={languageOption?.short}>'
+    expect(compact.split(localeSwitch)).toHaveLength(3)
+    expect(compact).toMatch(
+      new RegExp(
+        localeSwitch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') +
+          '<a><img[^>]*src=\\{languageOption\\?\\.flag\\}'
+      )
     )
     expect(code).not.toContain('href={languageOption?.short}')
   })

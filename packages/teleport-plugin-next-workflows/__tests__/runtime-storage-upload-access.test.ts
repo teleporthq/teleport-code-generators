@@ -516,3 +516,33 @@ describe("/api/runtime-storage/upload — the store's own uploads", () => {
     expect(forged.upstream).toEqual([])
   })
 })
+
+describe('/api/runtime-storage/upload — only from the site’s own pages', () => {
+  const photo = () =>
+    multipart([{ name: 'file', filename: 'photo.png', type: 'image/png', data: PNG }])
+
+  it('refuses a form another site posts with the visitor’s session, and stores nothing', async () => {
+    const upload = bootRoute({ role: 'admin' })
+    for (const headers of [
+      { host: 'shop.teleporthq.app', origin: 'https://evil.teleporthq.app' },
+      { host: 'shop.teleporthq.app', origin: 'null' },
+      { host: 'shop.teleporthq.app', 'sec-fetch-site': 'same-site' },
+    ]) {
+      const refused = await upload(photo(), headers)
+      expect(refused.status).toBe(403)
+      expect(refused.upstream).toEqual([])
+      expect(refused.limits).toEqual([])
+    }
+  })
+
+  it('takes the site’s own page, and a server call that names no page, as before', async () => {
+    const upload = bootRoute(null)
+    const own = await upload(photo(), {
+      host: 'shop.teleporthq.app',
+      origin: 'https://shop.teleporthq.app',
+      'sec-fetch-site': 'same-origin',
+    })
+    expect(own.status).toBe(200)
+    expect((await upload(photo())).status).toBe(200)
+  })
+})

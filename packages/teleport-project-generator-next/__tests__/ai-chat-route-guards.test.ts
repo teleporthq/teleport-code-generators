@@ -106,6 +106,8 @@ interface Harness {
   refuseScope?: string
   streamError?: Error
   secret?: string
+  /** NEXTAUTH_SECRET_PREVIOUS, when the build has one. */
+  previousSecret?: string
   // What next-auth's getToken decodes, when it is asked for a cookie at all.
   session?: Row | null
   tokenRequests?: Array<{ cookieName?: string }>
@@ -181,14 +183,26 @@ function load(code: string, h: Harness) {
     },
     moduleObj,
     moduleObj.exports,
-    { env: { NEXTAUTH_SECRET: h.secret === undefined ? SECRET : h.secret } }
+    {
+      env: {
+        NEXTAUTH_SECRET: h.secret === undefined ? SECRET : h.secret,
+        ...(h.previousSecret === undefined ? {} : { NEXTAUTH_SECRET_PREVIOUS: h.previousSecret }),
+      },
+    }
   )
   return moduleObj.exports
 }
 
 async function call(
   handler: any,
-  request: { method?: string; body?: unknown; query?: Row; cookie?: string; https?: boolean }
+  request: {
+    method?: string
+    body?: unknown
+    query?: Row
+    cookie?: string
+    https?: boolean
+    headers?: Record<string, string>
+  }
 ) {
   const headers: Record<string, unknown> = {}
   const res: any = {
@@ -224,6 +238,7 @@ async function call(
       headers: {
         ...(request.cookie ? { cookie: request.cookie } : {}),
         ...(request.https ? { 'x-forwarded-proto': 'https' } : {}),
+        ...(request.headers || {}),
       },
     },
     res
@@ -369,6 +384,38 @@ describe('/api/ai-chat/* — a conversation belongs to the visitor who started i
       expect(result.headers['set-cookie']).toHaveLength(1)
     }
     expect(h.db.tables.msgs.map((row) => row.user_id)).not.toContain(visitorUuid(planted))
+  })
+
+  it('keeps the visitor of a cookie signed with the secret the deploy step replaced, and signs it again', async () => {
+    const key = 'c'.repeat(32)
+    const signedBefore =
+      key +
+      '.' +
+      createHmac('sha256', 'secret-before')
+        .update('teleport-ai-chat-visitor:v1:' + key)
+        .digest('hex')
+    const cookie = AI_CHAT_VISITOR_COOKIE + '=' + signedBefore
+
+    const h = harness()
+    h.previousSecret = 'secret-before'
+    const route = load(generateMessageRouteCode(buildChat()), h)
+    const result = await call(route, { body: { message: 'hi' }, cookie })
+    expect(h.db.tables.msgs[0].user_id).toBe(visitorUuid(key))
+    expect((result.headers['set-cookie'] as string[])[0].split(';')[0]).toBe(
+      AI_CHAT_VISITOR_COOKIE + '=' + signed(key)
+    )
+
+    // Without the replaced secret, or with only its unresolved reference, the
+    // cookie is one these routes did not issue.
+    for (const previousSecret of [undefined, '', 'teleporthq.secrets.NEXTAUTH_SECRET_PREVIOUS']) {
+      const other = harness()
+      other.previousSecret = previousSecret
+      await call(load(generateMessageRouteCode(buildChat()), other), {
+        body: { message: 'hi' },
+        cookie,
+      })
+      expect(other.db.tables.msgs[0].user_id).not.toBe(visitorUuid(key))
+    }
   })
 
   it('uses a __Host- cookie on https, and ignores the plain name a sibling site could set', async () => {
@@ -539,6 +586,89 @@ describe('/api/ai-chat/* — a conversation belongs to the visitor who started i
   })
 })
 
+describe('/api/ai-chat/* — a write only from the site’s own pages', () => {
+  // A sibling site on the shared hosting domain gets the visitor's chat cookie
+  // sent along with its request; its page's Origin names it. Plain http here,
+  // so the visitor's plain cookie is the one the routes read.
+  const SIBLING = {
+    origin: 'http://evil.teleporthq.app',
+    host: 'shop.teleporthq.app',
+    'x-forwarded-proto': 'http',
+  }
+  const OWN_PAGE = {
+    origin: 'http://shop.teleporthq.app',
+    host: 'shop.teleporthq.app',
+    'x-forwarded-proto': 'http',
+  }
+  const conversation = '11111111-1111-4111-8111-111111111111'
+
+  it('refuses another site’s message, new, renamed or deleted conversation before anything runs', async () => {
+    const h = harness()
+    h.db.tables.convs.push({
+      id: conversation,
+      user_id: visitorUuid('a'.repeat(32)),
+      title: 'mine',
+    })
+    const message = load(generateMessageRouteCode(buildChat()), h)
+    const conversations = load(generateConversationsRouteCode(buildChat()), h)
+    const byId = load(generateConversationByIdRouteCode(buildChat()), h)
+
+    const sent = await call(message, { body: { message: 'hi' }, cookie: ANA, headers: SIBLING })
+    expect(sent.status).toBe(403)
+    const created = await call(conversations, { body: {}, cookie: ANA, headers: SIBLING })
+    expect(created.status).toBe(403)
+    for (const method of ['PATCH', 'DELETE']) {
+      const result = await call(byId, {
+        method,
+        query: { id: conversation },
+        body: { title: 'pwned' },
+        cookie: ANA,
+        headers: SIBLING,
+      })
+      expect([method, result.status]).toEqual([method, 403])
+    }
+    expect(h.providerCalls).toEqual([])
+    expect(h.limits).toEqual([])
+    expect(h.db.tables.msgs).toEqual([])
+    expect(h.db.tables.convs).toEqual([
+      { id: conversation, user_id: visitorUuid('a'.repeat(32)), title: 'mine' },
+    ])
+  })
+
+  it('keeps every read open, and takes the same writes from the site’s own pages', async () => {
+    const h = harness()
+    h.db.tables.convs.push({ id: conversation, user_id: visitorUuid('a'.repeat(32)) })
+    const conversations = load(generateConversationsRouteCode(buildChat()), h)
+    const byId = load(generateConversationByIdRouteCode(buildChat()), h)
+    const message = load(generateMessageRouteCode(buildChat()), h)
+
+    const list = await call(conversations, { method: 'GET', cookie: ANA, headers: SIBLING })
+    expect(list.status).toBe(200)
+    const read = await call(byId, {
+      method: 'GET',
+      query: { id: conversation },
+      cookie: ANA,
+      headers: SIBLING,
+    })
+    expect(read.status).toBe(200)
+
+    const sent = await call(message, { body: { message: 'hi' }, cookie: ANA, headers: OWN_PAGE })
+    expect(sent.status).toBe(200)
+    const renamed = await call(byId, {
+      method: 'PATCH',
+      query: { id: conversation },
+      body: { title: 'renamed' },
+      cookie: ANA,
+      headers: OWN_PAGE,
+    })
+    expect(renamed.status).toBe(200)
+    // A browser that names no page (no Origin, no Sec-Fetch-Site) is no
+    // other site's page either.
+    const created = await call(conversations, { body: {}, cookie: ANA })
+    expect(created.status).toBe(201)
+  })
+})
+
 describe('NextAIChatProjectPlugin', () => {
   it('writes the shared security runtime the chat routes require', async () => {
     const structure: any = {
@@ -555,6 +685,8 @@ describe('NextAIChatProjectPlugin', () => {
     await new NextAIChatProjectPlugin().runAfter(structure)
     // The visitor cookie is signed with the app secret; a chat-only app gets one.
     expect(structure.uidl.globals.env.NEXTAUTH_SECRET).toMatch(/^[0-9a-f]{64}$/)
+    // Beside it, empty: the line a rotation writes the replaced secret into.
+    expect(structure.uidl.globals.env.NEXTAUTH_SECRET_PREVIOUS).toBe('')
     const runtime = structure.files.get('security-runtime')
     expect(runtime.path).toEqual(['utils'])
     expect(runtime.files[0].name).toBe('security-runtime')

@@ -1,4 +1,4 @@
-import { WALL_HELPER_NAME, WALL_HELPER_PATH, WALL_MATCHER } from './constants'
+import { WALL_HELPER_NAME, WALL_HELPER_PATH, WALL_MATCHER, WALL_MATCHER_ENTRIES } from './constants'
 
 const helperImport = `import { wallConfig, wallConfigured, isOpenPath, cookieValueFor, sameValue, fetchWallState, WALL_COOKIE, PASSWORD_PAGE, SIGN_IN_ROUTE } from './${[
   ...WALL_HELPER_PATH,
@@ -115,14 +115,31 @@ export const config = {
 `
 
 const DEFAULT_EXPORT = 'export default middleware;'
-const MATCHER_LINE = /matcher: \[[^\]]*\],/
+const MATCHER_LINE = /matcher: \[([^\]]*)\],/
+const QUOTED_ENTRY = /'(?:[^'\\]|\\.)*'/g
+
+/**
+ * The members-only middleware's matcher entries followed by the wall's it does
+ * not already name: the middleware runs on every path either one runs on, so
+ * the wall never narrows the paths the members-only rules see.
+ */
+const widenedMatcher = (authEntries: string): string => {
+  const entries: string[] = authEntries.match(QUOTED_ENTRY) || []
+  for (const entry of WALL_MATCHER_ENTRIES) {
+    const quoted = `'${entry}'`
+    if (entries.indexOf(quoted) === -1) {
+      entries.push(quoted)
+    }
+  }
+  return `matcher: [${entries.join(', ')}],`
+}
 
 /**
  * Puts the gate in front of the middleware the workflows plugin generated for
  * members-only pages: its `middleware` keeps its name and body, the module's
- * default export becomes the gate followed by it, and the matcher widens to
- * the wall's (a superset of the auth one; the auth code already answers
- * `next()` for every path it does not protect).
+ * default export becomes the gate followed by it, and the matcher keeps the
+ * auth entries and adds the wall's (the auth code already answers `next()`
+ * for every path it does not protect).
  */
 export const wrapMiddlewareWithWall = (authMiddlewareSource: string): string => {
   if (authMiddlewareSource.indexOf(DEFAULT_EXPORT) === -1) {
@@ -144,6 +161,6 @@ export const wrapMiddlewareWithWall = (authMiddlewareSource: string): string => 
 
 export default __tqWalledMiddleware;`
     )
-    .replace(MATCHER_LINE, `matcher: ${WALL_MATCHER},`)
+    .replace(MATCHER_LINE, (_line: string, authEntries: string) => widenedMatcher(authEntries))
   return `${helperImport}\n${wrapped}\n${gateFunctions}`
 }

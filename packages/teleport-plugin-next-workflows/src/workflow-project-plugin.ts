@@ -513,6 +513,15 @@ export class NextWorkflowProjectPlugin implements ProjectPlugin {
     }
 
     if (uidl.globals?.env) {
+      // Declared empty beside the app secret, never random: the deploy worker
+      // rotates the secret only for a build that declares this line, and
+      // writes the secret it replaced here (see previousNewsletterTokenKey).
+      if (
+        typeof uidl.globals.env.NEXTAUTH_SECRET === 'string' &&
+        typeof uidl.globals.env.NEXTAUTH_SECRET_PREVIOUS !== 'string'
+      ) {
+        uidl.globals.env.NEXTAUTH_SECRET_PREVIOUS = ''
+      }
       const oauthCredentialKeys = collectOAuthCredentialEnvKeys(uidl.authentication)
       for (const key of Object.keys(uidl.globals.env)) {
         uidl.globals.env[key] = resolveAuthEnvValue(key, uidl.globals.env[key], oauthCredentialKeys)

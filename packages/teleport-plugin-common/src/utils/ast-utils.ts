@@ -495,6 +495,8 @@ const REACT_BOOLEAN_DOM_PROPS = new Set([
   'selected',
   'formNoValidate',
   'noValidate',
+  'open',
+  'default',
 ])
 
 export const addAttributeToJSXTag = (

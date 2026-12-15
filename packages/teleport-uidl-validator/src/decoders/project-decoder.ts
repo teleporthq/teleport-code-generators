@@ -187,6 +187,10 @@ export const projectUIDLDecoder: Decoder<VProjectUIDL> = object({
   // NextAnalyticsProjectPlugin to inject the first-party tracker; must be
   // declared here or the decoder strips it and the tracker is never injected.
   analytics: optional(anyJson()),
+  // The owner's ad pixels (Meta, Google Ads, TikTok, …) — consumed by
+  // NextAnalyticsProjectPlugin, which re-checks every id before it ships
+  // `lib/teleport-ad-pixels.js`. Absent on a site without pixels.
+  adTracking: optional(anyJson()),
   // The popups switched on and their rules — consumed by NextPopupsProjectPlugin.
   popups: optional(popupConfigDecoder),
   // The editor's registry plugins that are on (the age gate & geo block, …),

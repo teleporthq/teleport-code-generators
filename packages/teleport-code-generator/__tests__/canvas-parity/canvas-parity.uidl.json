@@ -1,0 +1,3514 @@
+{
+  "name": "Canvas parity",
+  "globals": {
+    "settings": {
+      "title": "Canvas parity",
+      "language": "en"
+    },
+    "assets": [
+      {
+        "type": "style",
+        "attrs": {
+          "data-tag": {
+            "type": "static",
+            "content": "reset-style-sheet"
+          }
+        },
+        "content": "html {  line-height: 1.15;}body {  margin: 0;}* {  box-sizing: border-box;  border-width: 0;  border-style: solid;  -webkit-font-smoothing: antialiased;}p,li,ul,pre,div,h1,h2,h3,h4,h5,h6,figure,blockquote,figcaption {  margin: 0;  padding: 0;}button {  background-color: transparent;}button,input,optgroup,select,textarea {  font-family: inherit;  font-size: 100%;  line-height: 1.15;  margin: 0;}button,select {  text-transform: none;}button,[type=\"button\"],[type=\"reset\"],[type=\"submit\"] {  -webkit-appearance: button;  color: inherit;}button::-moz-focus-inner,[type=\"button\"]::-moz-focus-inner,[type=\"reset\"]::-moz-focus-inner,[type=\"submit\"]::-moz-focus-inner {  border-style: none;  padding: 0;}button:-moz-focus,[type=\"button\"]:-moz-focus,[type=\"reset\"]:-moz-focus,[type=\"submit\"]:-moz-focus {  outline: 1px dotted ButtonText;}a {  color: inherit;  text-decoration: inherit;}pre {  white-space: normal;}input {  padding: 2px 4px;}img {  display: block;}details {  display: block;  margin: 0;  padding: 0;}summary::-webkit-details-marker {  display: none;}[data-thq=\"accordion\"] [data-thq=\"accordion-content\"] {  max-height: 0;  overflow: hidden;  transition: max-height 0.3s ease-in-out;  padding: 0;}[data-thq=\"accordion\"] details[data-thq=\"accordion-trigger\"][open] + [data-thq=\"accordion-content\"] {  max-height: 1000vh;}details[data-thq=\"accordion-trigger\"][open] summary [data-thq=\"accordion-icon\"] {  transform: rotate(180deg);}/* A link wrapped around a flex or grid item draws no box of its own, so it has   nothing to paint a focus ring on. The ring goes on the element it wraps. */a[data-thq-link-wrapper]:focus-visible > * {  outline: 2px solid Highlight;  outline: 5px auto -webkit-focus-ring-color;  outline-offset: 2px;}/* A box the canvas draws as a block can be written as its own link on the page,   and a link is laid out in line with text unless a rule says otherwise. Zero   weight: any rule of the page's own still decides. */:where(a[data-thq-link-box]) {  display: block;}html { scroll-behavior: smooth  }"
+      },
+      {
+        "type": "style",
+        "attrs": {
+          "data-tag": {
+            "type": "static",
+            "content": "default-style-sheet"
+          }
+        },
+        "content": "\n  html {\n    font-family: Inter;\n    font-size: 16px;\n  }\n\n  body {\n    font-weight: 400;\n    font-style:normal;\n    text-decoration: none;\n    text-transform: none;\n    letter-spacing: normal;\n    line-height: 1.15;\n    color: var(--dl-color-theme-neutral-dark);\n    background: var(--dl-color-theme-neutral-light);\n    \n    null\n  }\n\n  \n\n  "
+      },
+      {
+        "type": "style",
+        "path": "https://unpkg.com/animate.css@4.1.1/animate.css"
+      },
+      {
+        "type": "style",
+        "path": "https://unpkg.com/@teleporthq/teleport-custom-scripts@0.0.30/dist/style.css"
+      }
+    ],
+    "meta": [
+      {
+        "name": "viewport",
+        "content": "width=device-width, initial-scale=1.0"
+      },
+      {
+        "charSet": "utf-8"
+      },
+      {
+        "name": "twitter:card",
+        "content": "summary_large_image"
+      }
+    ],
+    "customCode": {
+      "head": "\n<style>a:has(> [class*=\"-thq-product-card-elm\"]) { display: contents; }\n[class*=\"-thq-product-item-wrapper-elm\"] > a { display: contents; }\n[data-thq=\"slider-button-prev\"]:has(> *)::after, [data-thq=\"slider-button-next\"]:has(> *)::after { display: none; }\n[data-thq=\"slider-button-prev\"]:has(> *), [data-thq=\"slider-button-next\"]:has(> *) { width: auto; height: auto; margin-top: 0; }</style>\n<style>a:focus-visible,\nbutton:focus-visible,\ninput:focus-visible,\nselect:focus-visible,\ntextarea:focus-visible,\nsummary:focus-visible,\n[tabindex]:focus-visible,\n[role=\"button\"]:focus-visible,\n[role=\"link\"]:focus-visible,\n[role=\"radio\"]:focus-visible,\n[role=\"checkbox\"]:focus-visible,\n[role=\"tab\"]:focus-visible,\n[role=\"menuitem\"]:focus-visible {\n  outline: 2px solid var(--color-primary, #2563eb);\n  outline-offset: 2px;\n}\n[role=\"radio\"]:focus-visible {\n  outline-offset: 0;\n}\n[tabindex=\"-1\"]:focus-visible {\n  outline: none;\n}\n.tq-skip-link {\n  position: fixed;\n  top: -100px;\n  left: 8px;\n  z-index: 100000;\n  padding: 10px 16px;\n  border-radius: 0 0 6px 6px;\n  background: var(--color-primary, #2563eb);\n  color: var(--color-on-primary, #ffffff);\n  font: 600 14px/1.2 system-ui, -apple-system, \"Segoe UI\", sans-serif;\n  text-decoration: none;\n  transition: top 0.15s ease;\n}\n.tq-skip-link:focus {\n  top: 0;\n}</style>\n<script>\n(function () {\n  if (window.__tqSkipLink) { return; }\n  window.__tqSkipLink = true;\n\n  var TARGET_ID = 'tq-main';\n  var CHROME = 'header, nav, footer, [role=\"banner\"], [role=\"contentinfo\"], .tq-skip-link';\n\n  function appRoot() {\n    return document.getElementById('__next') || document.body;\n  }\n\n  function resolveTarget() {\n    var root = appRoot();\n    if (!root) { return null; }\n    var landmark = root.querySelector('main, [role=\"main\"]');\n    if (landmark) { return landmark; }\n    // A page root holding [nav, section, section, …, footer]: the content\n    // starts at the first child that is not chrome.\n    var page = root.firstElementChild || root;\n    var children = page.children || [];\n    for (var i = 0; i < children.length; i++) {\n      if (!children[i].matches(CHROME)) { return children[i]; }\n    }\n    return page;\n  }\n\n  function ensureTarget() {\n    var target = resolveTarget();\n    if (!target) { return null; }\n    if (!target.id) { target.id = TARGET_ID; }\n    // Without this the browser scrolls to the anchor but leaves focus at the\n    // top of the page, so the next Tab walks back into the navigation.\n    if (!target.hasAttribute('tabindex')) { target.setAttribute('tabindex', '-1'); }\n    return target;\n  }\n\n  function ensureLink() {\n    var existing = document.querySelector('.tq-skip-link');\n    var target = ensureTarget();\n    if (!target) { return; }\n    var href = '#' + target.id;\n    if (existing) { existing.setAttribute('href', href); return; }\n    var link = document.createElement('a');\n    link.className = 'tq-skip-link';\n    link.setAttribute('href', href);\n    link.textContent = 'Skip to content';\n    // Before the app's own root, so it is first in the document without\n    // moving anything the app rendered.\n    var root = appRoot();\n    if (root && root.parentNode) {\n      root.parentNode.insertBefore(link, root);\n    } else {\n      document.body.insertBefore(link, document.body.firstChild);\n    }\n  }\n\n  if (document.readyState === 'loading') {\n    document.addEventListener('DOMContentLoaded', ensureLink);\n  } else {\n    ensureLink();\n  }\n\n  // A client-side route change swaps the page's content, so the target the link\n  // points at has to be resolved again.\n  if (typeof MutationObserver !== 'undefined') {\n    var pending = false;\n    new MutationObserver(function () {\n      if (pending) { return; }\n      pending = true;\n      window.requestAnimationFrame(function () { pending = false; ensureLink(); });\n    }).observe(document.documentElement, { subtree: true, childList: true });\n  }\n})();\n</script>",
+      "body": "\n<script>(function () {\n  var PROBE_ATTR = 'data-teleport-slider-probe';\n  var PROBE_MAX_LIFETIME_MS = 30000;\n  var SwiperCtor = null;\n  var capturedModules = null;\n  var probeEl = null;\n  var trackedInstances = [];\n  function safeJsonParse(raw) {\n    if (!raw) return null;\n    var decoder = document.createElement('textarea');\n    decoder.innerHTML = raw;\n    try { return JSON.parse(decoder.value); } catch (e) { return null; }\n  }\n  function toPositiveInt(v, fallback) {\n    var n = parseInt(v, 10);\n    return (!isNaN(n) && n > 0) ? n : fallback;\n  }\n  function toSpacing(v, fallback) {\n    // Zero is a legitimate gap, so it must not fall through to the default\n    // the way toPositiveInt makes it.\n    var n = parseInt(v, 10);\n    return (!isNaN(n) && n >= 0) ? n : fallback;\n  }\n  function buildBreakpoints(el) {\n    var raw = safeJsonParse(el.getAttribute('data-breakpoints')) || {};\n    var mobile = raw.mobile || {};\n    var tablet = raw.tablet || {};\n    var desktop = raw.desktop || {};\n    // With no breakpoint map, derive the per-width slide count from the\n    // slider's OWN base config instead of assuming a multi-card carousel.\n    // Hardcoding 3-on-desktop here overrode every single-slide slider that\n    // omits the map — the generator tells the model to omit it for hero\n    // carousels, and the gallery lightbox omitted it too — which fits every\n    // slide onto one page and leaves the arrows and bullets with nowhere to\n    // go. Same derivation the editor uses in flows/slider.ts.\n    var baseSlidesPerView = toPositiveInt(el.getAttribute('data-slides-per-view'), 1);\n    var bps = {};\n    bps[0] = {\n      slidesPerView: toPositiveInt(mobile.slidesPerView, 1),\n      spaceBetween: toSpacing(mobile.spaceBetween, 12),\n    };\n    bps[768] = {\n      slidesPerView: toPositiveInt(tablet.slidesPerView, Math.min(baseSlidesPerView, 2)),\n      spaceBetween: toSpacing(tablet.spaceBetween, 16),\n    };\n    bps[1024] = {\n      slidesPerView: toPositiveInt(desktop.slidesPerView, baseSlidesPerView),\n      spaceBetween: toSpacing(desktop.spaceBetween, 24),\n    };\n    return bps;\n  }\n  function buildConfig(el) {\n    var cfg = {\n      slidesPerView: toPositiveInt(el.getAttribute('data-slides-per-view'), 1),\n      spaceBetween: toPositiveInt(el.getAttribute('data-space-between'), 0),\n      breakpoints: buildBreakpoints(el),\n    };\n    // Carry over the module classes that the CDN bundle loaded\n    // initially (Navigation / Pagination / Autoplay). Without these\n    // the re-instantiated Swiper only has Resize + Observer — the\n    // navigation arrows and pagination bullets become dead.\n    if (capturedModules && capturedModules.length > 0) {\n      cfg.modules = capturedModules.slice();\n    }\n    if (el.getAttribute('data-pagination') === 'true') {\n      var paginationEl = el.querySelector('.swiper-pagination');\n      if (paginationEl) {\n        cfg.pagination = {\n          el: paginationEl,\n          clickable: true,\n          type: 'bullets',\n          renderBullet: bulletRendererFor(paginationEl),\n        };\n      }\n    }\n    if (el.getAttribute('data-navigation') === 'true') {\n      var nextEl = el.querySelector('.swiper-button-next');\n      var prevEl = el.querySelector('.swiper-button-prev');\n      if (nextEl && prevEl) cfg.navigation = { nextEl: nextEl, prevEl: prevEl };\n    }\n    return cfg;\n  }\n  // The bullet the editor designed is the template for every bullet Swiper\n  // renders — captured before any init pass replaces the container's\n  // children, and re-captured when React mounts a fresh container.\n  var BULLET_TEMPLATE_KEY = '__tqBulletTemplate';\n  function captureBulletTemplates() {\n    var containers = document.querySelectorAll('[data-thq=\"slider-pagination\"]');\n    for (var i = 0; i < containers.length; i++) {\n      var container = containers[i];\n      if (container[BULLET_TEMPLATE_KEY]) continue;\n      var designed = container.querySelector('[data-thq=\"slider-pagination-bullet\"]');\n      if (designed) container[BULLET_TEMPLATE_KEY] = designed.outerHTML;\n    }\n  }\n  function bulletRendererFor(paginationEl) {\n    var template = paginationEl[BULLET_TEMPLATE_KEY];\n    if (!template) return undefined;\n    return function (_index, className) {\n      var host = document.createElement('div');\n      host.innerHTML = template;\n      var bullet = host.firstElementChild;\n      if (!bullet) return '<span class=\"' + className + '\"></span>';\n      bullet.classList.remove('swiper-pagination-bullet-active');\n      bullet.classList.add(className);\n      return bullet.outerHTML;\n    };\n  }\n  function captureFromInstance(instance) {\n    if (!instance) return;\n    if (!SwiperCtor && instance.constructor && instance.constructor.name === 'Swiper') {\n      SwiperCtor = instance.constructor;\n    }\n    if (!capturedModules && instance.params && Array.isArray(instance.params.modules)) {\n      // Clone so Swiper's own mutation of params.modules during teardown\n      // does not surprise us on a subsequent re-instantiation.\n      capturedModules = instance.params.modules.slice();\n    }\n  }\n  function createCtorProbe() {\n    // This script is inline in <body>, so it runs while the document is\n    // still parsing — before the deferred CDN bundle executes. The probe\n    // is therefore guaranteed to be present for the bundle's one and only\n    // init pass. It is appended at the end of <body>, after the Next.js\n    // root, so it is also the LAST element that pass reaches: even if the\n    // bundle ever choked on it, every real slider would already be built.\n    var host = document.body || document.documentElement;\n    if (!host) return;\n    try {\n      var el = document.createElement('div');\n      el.setAttribute('data-thq', 'slider');\n      el.setAttribute(PROBE_ATTR, 'true');\n      el.setAttribute('aria-hidden', 'true');\n      el.className = 'swiper';\n      el.style.cssText =\n        'position:absolute;left:-9999px;top:0;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none';\n      el.innerHTML =\n        '<div data-thq=\"slider-wrapper\" class=\"swiper-wrapper\">' +\n        '<div data-thq=\"slider-slide\" class=\"swiper-slide\"></div></div>';\n      host.appendChild(el);\n      probeEl = el;\n      // Never leave the probe behind if the CDN bundle fails to load at all.\n      setTimeout(disposeProbe, PROBE_MAX_LIFETIME_MS);\n    } catch (_e) { /* best-effort */ }\n  }\n  function disposeProbe() {\n    if (!probeEl) return;\n    var el = probeEl;\n    probeEl = null;\n    try { if (el.swiper && !el.swiper.destroyed) el.swiper.destroy(true, false); } catch (_e) { /* best-effort */ }\n    try { if (el.parentNode) el.parentNode.removeChild(el); } catch (_e) { /* best-effort */ }\n  }\n  function captureCtorFromProbe() {\n    if (!probeEl) return;\n    if (probeEl.swiper) {\n      captureFromInstance(probeEl.swiper);\n    }\n    if (SwiperCtor) {\n      disposeProbe();\n    }\n  }\n  function trackInstance(instance) {\n    instance.__teleportPatched = true;\n    trackedInstances.push(instance);\n    return instance;\n  }\n  function reapDetachedInstances() {\n    // React unmounts a slider that lives inside a conditionally rendered\n    // subtree — the product gallery lightbox — every time it closes. That\n    // leaves our instance bound to a detached element with its window\n    // resize handler and ResizeObserver still live, and every reopen adds\n    // another one. Only DETACHED elements are reaped: destroy() nulls the\n    // element's swiper reference, which would sabotage a live element whose\n    // instance had since been replaced by someone else.\n    if (trackedInstances.length === 0) return;\n    var kept = [];\n    for (var i = 0; i < trackedInstances.length; i++) {\n      var instance = trackedInstances[i];\n      var el = instance && instance.el;\n      if (!el) continue;\n      if (document.contains(el)) {\n        kept.push(instance);\n        continue;\n      }\n      try { if (!instance.destroyed) instance.destroy(true, false); } catch (_e) { /* best-effort */ }\n    }\n    trackedInstances = kept;\n  }\n  function collectSliders() {\n    var all = document.querySelectorAll('[data-thq=\"slider\"]');\n    var sliders = [];\n    for (var i = 0; i < all.length; i++) {\n      if (all[i].hasAttribute(PROBE_ATTR)) continue;\n      sliders.push(all[i]);\n    }\n    return sliders;\n  }\n  function rebuildPaginationDom(instance) {\n    // Pagination bullets can be re-appended after our construction by\n    // the CDN bundle's scheduled post-init render or by React\n    // reconciliation during SPA back-nav. We re-query the pagination\n    // container from the live instance (rather than a captured\n    // reference) because React may have replaced the container DOM\n    // node during a re-mount.\n    try {\n      if (instance.destroyed) return;\n      var pagEl = instance.pagination && instance.pagination.el;\n      if (pagEl) pagEl.innerHTML = '';\n      if (instance.pagination && typeof instance.pagination.render === 'function') {\n        instance.pagination.render();\n      }\n      if (instance.pagination && typeof instance.pagination.update === 'function') {\n        instance.pagination.update();\n      }\n    } catch (_e) { /* best-effort */ }\n  }\n  function replaceWithFreshInstance(el) {\n    // Destroy the CDN-constructed Swiper and rebuild it with the\n    // proper config up front. Patching in place (setBreakpoint +\n    // update) leaves pagination stuck at the original bullet count\n    // (5 for 5 slides at the default slidesPerView=1), Swiper's\n    // external pagination.render() APPENDS instead of rebuilding,\n    // and there is no other public API to force a clean rebuild of\n    // the pagination subsystem. A fresh construction with the right\n    // breakpoints, pagination el, and navigation els gives us the\n    // correct page count (ceil(slides / slidesPerView)) and the\n    // first bullet correctly marked active.\n    try {\n      var pagEl = el.querySelector('.swiper-pagination');\n      try { el.swiper.destroy(true, true); } catch (_destroyErr) { /* best-effort */ }\n      // Clear any pagination bullets Swiper's destroy left behind so\n      // our new render() does not append to them.\n      if (pagEl) pagEl.innerHTML = '';\n      if (!SwiperCtor) return false;\n      var instance = trackInstance(new SwiperCtor(el, buildConfig(el)));\n      // The CDN bundle schedules a delayed pagination render that\n      // fires even after our destroy-and-recreate, re-appending\n      // bullets into the container. React can also restore stale\n      // bullet nodes from the prior page visit during SPA back-nav\n      // reconciliation. Rebuild at several timings so any late\n      // injection is mopped up.\n      setTimeout(function () { rebuildPaginationDom(instance); }, 100);\n      setTimeout(function () { rebuildPaginationDom(instance); }, 400);\n      setTimeout(function () { rebuildPaginationDom(instance); }, 1000);\n      return true;\n    } catch (_err) {\n      return false;\n    }\n  }\n  var isWorking = false;\n  function ensureSwiper(el) {\n    if (!el) return false;\n    if (el.swiper && el.swiper.__teleportPatched) return true;\n    // Guard against reentry: constructing or modifying a Swiper mutates\n    // the DOM, which re-fires the outer MutationObserver synchronously\n    // and would otherwise loop back into this function against a\n    // half-initialised instance.\n    if (isWorking) return false;\n    isWorking = true;\n    try {\n      if (el.swiper) {\n        // Don't touch a Swiper that the CDN bundle is still constructing\n        // — interfering before it finishes corrupts the layout. The\n        // destroyed check covers the window between destroy and the\n        // next mount.\n        if (el.swiper.destroyed) return false;\n        captureFromInstance(el.swiper);\n        // Rebuild the instance from scratch with the correct config:\n        // the CDN's default config ignores our breakpoints and the\n        // pagination bullet count is locked to the original slide\n        // count. A destroy + re-create is the only way to get the\n        // right page-count pagination plus a correctly marked first\n        // active bullet.\n        return replaceWithFreshInstance(el);\n      }\n      // No .swiper attached — either the CDN bundle hasn't fired yet\n      // (poll will retry), or the element was freshly re-mounted by\n      // Next.js SPA back/forward nav, or a modal just revealed a slider\n      // the bundle never saw. The bundle only inits on the initial\n      // DOMContentLoaded (plus a URL change), so it won't re-init any of\n      // those. Construct our own instance with the captured ctor + modules.\n      if (!SwiperCtor) return false;\n      try {\n        // Clear any stale pagination/navigation DOM that survived the\n        // re-mount so the fresh Swiper's render() doesn't append to\n        // leftover bullets/arrows from the previous page visit.\n        var stalePagination = el.querySelector('.swiper-pagination');\n        if (stalePagination) stalePagination.innerHTML = '';\n        trackInstance(new SwiperCtor(el, buildConfig(el)));\n        return true;\n      } catch (_err) {\n        return false;\n      }\n    } finally {\n      isWorking = false;\n    }\n  }\n  function normalisePaginationCount() {\n    // Defensive cleanup: any time the bootstrapper's trigger fires\n    // (initial load, pageshow, or DOM mutation), reconcile the\n    // pagination DOM with the Swiper instance's own bullet tracking.\n    // The CDN bundle and React's SPA reconciliation can leak extra\n    // bullet elements into the container; this keeps the visible\n    // bullet count aligned with the post-breakpoint page count.\n    var all = collectSliders();\n    for (var i = 0; i < all.length; i++) {\n      var el = all[i];\n      if (!el.swiper || !el.swiper.__teleportPatched) continue;\n      if (el.swiper.destroyed) continue;\n      var pagEl = el.swiper.pagination && el.swiper.pagination.el;\n      if (!pagEl) continue;\n      var domCount = pagEl.querySelectorAll('.swiper-pagination-bullet').length;\n      var tracked =\n        el.swiper.pagination && el.swiper.pagination.bullets\n          ? el.swiper.pagination.bullets.length\n          : 0;\n      if (domCount !== tracked && tracked > 0) {\n        rebuildPaginationDom(el.swiper);\n      }\n    }\n  }\n  function ensureAll() {\n    captureCtorFromProbe();\n    reapDetachedInstances();\n    var all = collectSliders();\n    var allDone = all.length > 0;\n    for (var i = 0; i < all.length; i++) {\n      if (!ensureSwiper(all[i])) allDone = false;\n    }\n    normalisePaginationCount();\n    return allDone;\n  }\n  var pollTimer = null;\n  function startPolling() {\n    if (pollTimer) return;\n    var tries = 0;\n    pollTimer = setInterval(function () {\n      tries += 1;\n      if (ensureAll() || tries >= 80) {\n        clearInterval(pollTimer);\n        pollTimer = null;\n      }\n    }, 100);\n  }\n  function trigger() {\n    captureBulletTemplates();\n    if (!ensureAll()) startPolling();\n  }\n  // Delay the first trigger until after the CDN bundle has finished\n  // its own init pass. Running too early lets the MutationObserver\n  // fire while the CDN's Swiper is half-constructed and our patch\n  // interferes with layout.\n  function scheduleInitialTrigger() {\n    setTimeout(trigger, 200);\n  }\n  captureBulletTemplates();\n  createCtorProbe();\n  if (document.readyState === 'loading') {\n    document.addEventListener('DOMContentLoaded', scheduleInitialTrigger);\n  } else {\n    scheduleInitialTrigger();\n  }\n  window.addEventListener('pageshow', trigger);\n  // Observe the whole document so Next.js SPA back-nav (which re-mounts\n  // the slider element without an attached .swiper instance) triggers\n  // re-instantiation via the captured ctor. Don't invoke the patch\n  // synchronously on each mutation — the CDN bundle's own Swiper\n  // construction fires many mutations and we'd otherwise patch a\n  // half-initialised instance. Debounce through a macrotask so the\n  // current sync mutation chain finishes first.\n  var mutationPending = false;\n  try {\n    var observer = new MutationObserver(function () {\n      if (mutationPending) return;\n      mutationPending = true;\n      setTimeout(function () { mutationPending = false; trigger(); }, 150);\n    });\n    observer.observe(document.documentElement, { childList: true, subtree: true });\n  } catch (_e) { /* MutationObserver unsupported — polling still covers initial load */ }\n})();</script>"
+    }
+  },
+  "root": {
+    "name": "App",
+    "designLanguage": {
+      "tokens": {
+        "--dl-layout-size-xsmall": {
+          "type": "static",
+          "content": "16px"
+        },
+        "--dl-layout-size-small": {
+          "type": "static",
+          "content": "48px"
+        },
+        "--dl-layout-size-medium": {
+          "type": "static",
+          "content": "96px"
+        },
+        "--dl-layout-size-large": {
+          "type": "static",
+          "content": "144px"
+        },
+        "--dl-layout-size-xlarge": {
+          "type": "static",
+          "content": "192px"
+        },
+        "--dl-layout-size-xxlarge": {
+          "type": "static",
+          "content": "288px"
+        },
+        "--dl-layout-size-maxwidth": {
+          "type": "static",
+          "content": "1400px"
+        },
+        "--dl-layout-space-halfunit": {
+          "type": "static",
+          "content": "8px"
+        },
+        "--dl-layout-space-unit": {
+          "type": "static",
+          "content": "16px"
+        },
+        "--dl-layout-space-oneandhalfunits": {
+          "type": "static",
+          "content": "24px"
+        },
+        "--dl-layout-space-twounits": {
+          "type": "static",
+          "content": "32px"
+        },
+        "--dl-layout-space-threeunits": {
+          "type": "static",
+          "content": "48px"
+        },
+        "--dl-layout-space-fourunits": {
+          "type": "static",
+          "content": "64px"
+        },
+        "--dl-layout-space-fiveunits": {
+          "type": "static",
+          "content": "80px"
+        },
+        "--dl-layout-space-sixunits": {
+          "type": "static",
+          "content": "96px"
+        },
+        "--dl-layout-radius-radius2": {
+          "type": "static",
+          "content": "2px"
+        },
+        "--dl-layout-radius-radius4": {
+          "type": "static",
+          "content": "4px"
+        },
+        "--dl-layout-radius-radius8": {
+          "type": "static",
+          "content": "8px"
+        },
+        "--dl-layout-radius-round": {
+          "type": "static",
+          "content": "50%"
+        },
+        "--dl-color-theme-primary1": {
+          "type": "static",
+          "content": "#BF4408"
+        },
+        "--dl-color-theme-primary2": {
+          "type": "static",
+          "content": "#E65103"
+        },
+        "--dl-color-theme-secondary1": {
+          "type": "static",
+          "content": "#FFFFFF"
+        },
+        "--dl-color-theme-secondary2": {
+          "type": "static",
+          "content": "#FBF1EB"
+        },
+        "--dl-color-theme-accent1": {
+          "type": "static",
+          "content": "#FFFFFF"
+        },
+        "--dl-color-theme-accent2": {
+          "type": "static",
+          "content": "#F5D1B0"
+        },
+        "--dl-color-theme-neutral-dark": {
+          "type": "static",
+          "content": "#191818"
+        },
+        "--dl-color-theme-neutral-light": {
+          "type": "static",
+          "content": "#FBFAF9"
+        },
+        "--dl-layout-radius-buttonradius": {
+          "type": "static",
+          "content": "24px"
+        },
+        "--dl-layout-radius-inputradius": {
+          "type": "static",
+          "content": "24px"
+        },
+        "--dl-layout-radius-cardradius": {
+          "type": "static",
+          "content": "8px"
+        },
+        "--dl-layout-radius-imageradius": {
+          "type": "static",
+          "content": "8px"
+        }
+      }
+    },
+    "styleSetDefinitions": {
+      "fx-page": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "display": {
+            "type": "static",
+            "content": "flex"
+          },
+          "flexDirection": {
+            "type": "static",
+            "content": "column"
+          },
+          "gap": {
+            "type": "static",
+            "content": "24px"
+          },
+          "padding": {
+            "type": "static",
+            "content": "32px"
+          },
+          "fontFamily": {
+            "type": "static",
+            "content": "Arial, sans-serif"
+          },
+          "fontSize": {
+            "type": "static",
+            "content": "16px"
+          },
+          "lineHeight": {
+            "type": "static",
+            "content": "1.5"
+          }
+        },
+        "conditions": [
+          {
+            "type": "screen-size",
+            "content": {
+              "padding": {
+                "type": "static",
+                "content": "16px"
+              }
+            },
+            "meta": {
+              "maxWidth": 479
+            }
+          }
+        ]
+      },
+      "fx-stack": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "display": {
+            "type": "static",
+            "content": "flex"
+          },
+          "flexDirection": {
+            "type": "static",
+            "content": "column"
+          },
+          "gap": {
+            "type": "static",
+            "content": "12px"
+          }
+        },
+        "conditions": []
+      },
+      "fx-row": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "display": {
+            "type": "static",
+            "content": "flex"
+          },
+          "flexDirection": {
+            "type": "static",
+            "content": "row"
+          },
+          "gap": {
+            "type": "static",
+            "content": "16px"
+          }
+        },
+        "conditions": [
+          {
+            "type": "screen-size",
+            "content": {
+              "flexDirection": {
+                "type": "static",
+                "content": "column"
+              }
+            },
+            "meta": {
+              "maxWidth": 767
+            }
+          }
+        ]
+      },
+      "fx-grid": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "display": {
+            "type": "static",
+            "content": "grid"
+          },
+          "gridTemplateColumns": {
+            "type": "static",
+            "content": "repeat(4, minmax(0, 1fr))"
+          },
+          "gap": {
+            "type": "static",
+            "content": "12px"
+          }
+        },
+        "conditions": [
+          {
+            "type": "screen-size",
+            "content": {
+              "gridTemplateColumns": {
+                "type": "static",
+                "content": "repeat(2, minmax(0, 1fr))"
+              }
+            },
+            "meta": {
+              "maxWidth": 991
+            }
+          },
+          {
+            "type": "screen-size",
+            "content": {
+              "gridTemplateColumns": {
+                "type": "static",
+                "content": "1fr"
+              }
+            },
+            "meta": {
+              "maxWidth": 479
+            }
+          }
+        ]
+      },
+      "fx-areas": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "display": {
+            "type": "static",
+            "content": "grid"
+          },
+          "gridTemplateColumns": {
+            "type": "static",
+            "content": "2fr 1fr"
+          },
+          "gridTemplateAreas": {
+            "type": "static",
+            "content": "\"summary steps\" \"about steps\""
+          },
+          "gap": {
+            "type": "static",
+            "content": "12px"
+          }
+        },
+        "conditions": [
+          {
+            "type": "screen-size",
+            "content": {
+              "gridTemplateColumns": {
+                "type": "static",
+                "content": "1fr"
+              },
+              "gridTemplateAreas": {
+                "type": "static",
+                "content": "\"summary\" \"steps\" \"about\""
+              }
+            },
+            "meta": {
+              "maxWidth": 767
+            }
+          }
+        ]
+      },
+      "fx-pin-parent": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "width": {
+            "type": "static",
+            "content": "100%"
+          },
+          "maxWidth": {
+            "type": "static",
+            "content": "480px"
+          }
+        },
+        "conditions": []
+      },
+      "fx-heavy": {
+        "type": "reusable-project-style-map",
+        "content": {},
+        "conditions": []
+      },
+      "fx-fit": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "width": {
+            "type": "static",
+            "content": "fit-content"
+          },
+          "background": {
+            "type": "static",
+            "content": "#eee"
+          },
+          "padding": {
+            "type": "static",
+            "content": "8px"
+          }
+        },
+        "conditions": []
+      },
+      "fx-links": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "display": {
+            "type": "static",
+            "content": "block"
+          }
+        },
+        "conditions": [
+          {
+            "type": "screen-size",
+            "content": {
+              "display": {
+                "type": "static",
+                "content": "grid"
+              },
+              "gridTemplateColumns": {
+                "type": "static",
+                "content": "1fr 1fr"
+              },
+              "gap": {
+                "type": "static",
+                "content": "8px"
+              }
+            },
+            "meta": {
+              "maxWidth": 767
+            }
+          }
+        ]
+      },
+      "fx-box": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "background": {
+            "type": "static",
+            "content": "#dde"
+          },
+          "padding": {
+            "type": "static",
+            "content": "8px"
+          }
+        },
+        "conditions": []
+      },
+      "fx-half": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "width": {
+            "type": "static",
+            "content": "50%"
+          }
+        },
+        "conditions": []
+      },
+      "fx-card": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "width": {
+            "type": "static",
+            "content": "300px"
+          },
+          "background": {
+            "type": "static",
+            "content": "#ded"
+          },
+          "padding": {
+            "type": "static",
+            "content": "12px"
+          }
+        },
+        "conditions": [
+          {
+            "type": "screen-size",
+            "content": {
+              "width": {
+                "type": "static",
+                "content": "100%"
+              }
+            },
+            "meta": {
+              "maxWidth": 767
+            }
+          }
+        ]
+      },
+      "fx-cell": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "background": {
+            "type": "static",
+            "content": "#edd"
+          },
+          "padding": {
+            "type": "static",
+            "content": "8px"
+          },
+          "minHeight": {
+            "type": "static",
+            "content": "40px"
+          }
+        },
+        "conditions": []
+      },
+      "fx-img": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "maxWidth": {
+            "type": "static",
+            "content": "100%"
+          }
+        },
+        "conditions": []
+      },
+      "fx-badge": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "background": {
+            "type": "static",
+            "content": "#222"
+          },
+          "color": {
+            "type": "static",
+            "content": "#fff"
+          },
+          "padding": {
+            "type": "static",
+            "content": "2px 8px"
+          }
+        },
+        "conditions": []
+      },
+      "fx-button": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "background": {
+            "type": "static",
+            "content": "#224"
+          },
+          "color": {
+            "type": "static",
+            "content": "#fff"
+          },
+          "border": {
+            "type": "static",
+            "content": "0"
+          },
+          "fontSize": {
+            "type": "static",
+            "content": "16px"
+          }
+        },
+        "conditions": []
+      },
+      "fx-text": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "margin": {
+            "type": "static",
+            "content": "0"
+          }
+        },
+        "conditions": []
+      },
+      "fx-heavy-mid": {
+        "type": "reusable-project-style-map",
+        "content": {},
+        "conditions": []
+      },
+      "fx-heavy-leaf": {
+        "type": "reusable-project-style-map",
+        "content": {},
+        "conditions": []
+      },
+      "fx-two": {
+        "type": "reusable-project-style-map",
+        "content": {},
+        "conditions": []
+      },
+      "fx-heavy .fx-heavy-mid .fx-heavy-leaf": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "width": {
+            "type": "static",
+            "content": "150px"
+          },
+          "background": {
+            "type": "static",
+            "content": "#eed"
+          }
+        },
+        "conditions": [],
+        "className": "fx-heavy",
+        "subselectors": " .fx-heavy-mid .fx-heavy-leaf"
+      },
+      "fx-heavy .fx-two": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "width": {
+            "type": "static",
+            "content": "150px"
+          },
+          "background": {
+            "type": "static",
+            "content": "#dee"
+          }
+        },
+        "conditions": [],
+        "className": "fx-heavy",
+        "subselectors": " .fx-two"
+      },
+      "Content": {
+        "type": "reusable-project-style-map",
+        "content": {
+          "fontFamily": {
+            "type": "static",
+            "content": "Inter"
+          },
+          "fontWeight": {
+            "type": "static",
+            "content": "400"
+          },
+          "fontSize": {
+            "type": "static",
+            "content": "16px"
+          },
+          "lineHeight": {
+            "type": "static",
+            "content": "1.15"
+          },
+          "textTransform": {
+            "type": "static",
+            "content": "none"
+          },
+          "textDecoration": {
+            "type": "static",
+            "content": "none"
+          }
+        }
+      }
+    },
+    "stateDefinitions": {
+      "route": {
+        "type": "string",
+        "defaultValue": "index",
+        "values": [
+          {
+            "value": "Home",
+            "seo": {
+              "title": "Home - Canvas parity",
+              "metaTags": [
+                {
+                  "property": "og:title",
+                  "content": "Home - Canvas parity"
+                },
+                {
+                  "property": "og:type",
+                  "content": "website"
+                },
+                {
+                  "name": "twitter:title",
+                  "content": "Home - Canvas parity"
+                }
+              ],
+              "assets": [
+                {
+                  "type": "canonical",
+                  "path": "https://canvas-parity.teleporthq.dev/home"
+                }
+              ],
+              "structuredData": [
+                "{\"@context\":\"https://schema.org\",\"@type\":\"BreadcrumbList\",\"itemListElement\":[{\"@type\":\"ListItem\",\"position\":1,\"name\":\"Home\",\"item\":\"https://canvas-parity.teleporthq.dev\"},{\"@type\":\"ListItem\",\"position\":2,\"name\":\"Home\",\"item\":\"https://canvas-parity.teleporthq.dev/home\"}]}",
+                {
+                  "@context": "https://schema.org",
+                  "@type": "WebPage",
+                  "@id": "https://canvas-parity.teleporthq.dev/home#webpage",
+                  "url": "https://canvas-parity.teleporthq.dev/home",
+                  "name": "Home - Canvas parity",
+                  "isPartOf": {
+                    "@id": "https://canvas-parity.teleporthq.dev/#website"
+                  }
+                },
+                "{\"@context\":\"https://schema.org\",\"@type\":\"Organization\",\"@id\":\"https://canvas-parity.teleporthq.dev/#organization\",\"name\":\"Canvas parity\",\"url\":\"https://canvas-parity.teleporthq.dev\"}",
+                "{\"@context\":\"https://schema.org\",\"@type\":\"WebSite\",\"@id\":\"https://canvas-parity.teleporthq.dev/#website\",\"name\":\"Canvas parity\",\"url\":\"https://canvas-parity.teleporthq.dev\",\"publisher\":{\"@id\":\"https://canvas-parity.teleporthq.dev/#organization\"}}"
+              ]
+            },
+            "pageId": "TQ_lDewAV3yQR",
+            "pageOptions": {
+              "stateDefinitions": {},
+              "propDefinitions": {},
+              "lastmod": "2026-11-27"
+            }
+          },
+          {
+            "value": "404 - Not Found",
+            "seo": {
+              "title": "404 - Not Found",
+              "metaTags": [
+                {
+                  "name": "robots",
+                  "content": "noindex, follow"
+                }
+              ]
+            },
+            "pageOptions": {
+              "fallback": true
+            }
+          }
+        ]
+      }
+    },
+    "propDefinitions": {},
+    "node": {
+      "type": "element",
+      "content": {
+        "elementType": "Router",
+        "children": [
+          {
+            "type": "conditional",
+            "content": {
+              "value": "404 - Not Found",
+              "reference": {
+                "type": "dynamic",
+                "content": {
+                  "referenceType": "state",
+                  "id": "route"
+                }
+              },
+              "node": {
+                "type": "element",
+                "content": {
+                  "elementType": "container",
+                  "semanticType": "main",
+                  "referencedStyles": {},
+                  "abilities": {},
+                  "style": {
+                    "width": {
+                      "type": "static",
+                      "content": "100%"
+                    },
+                    "minHeight": {
+                      "type": "static",
+                      "content": "100vh"
+                    },
+                    "display": {
+                      "type": "static",
+                      "content": "flex"
+                    },
+                    "flexDirection": {
+                      "type": "static",
+                      "content": "column"
+                    },
+                    "alignItems": {
+                      "type": "static",
+                      "content": "center"
+                    },
+                    "justifyContent": {
+                      "type": "static",
+                      "content": "center"
+                    },
+                    "padding": {
+                      "type": "static",
+                      "content": "48px 24px"
+                    },
+                    "boxSizing": {
+                      "type": "static",
+                      "content": "border-box"
+                    },
+                    "textAlign": {
+                      "type": "static",
+                      "content": "center"
+                    },
+                    "backgroundColor": {
+                      "type": "static",
+                      "content": "var(--color-surface, #ffffff)"
+                    },
+                    "color": {
+                      "type": "static",
+                      "content": "var(--color-on-surface, #111827)"
+                    }
+                  },
+                  "children": [
+                    {
+                      "type": "element",
+                      "content": {
+                        "elementType": "text",
+                        "semanticType": "h1",
+                        "referencedStyles": {},
+                        "abilities": {},
+                        "style": {
+                          "margin": {
+                            "type": "static",
+                            "content": "0"
+                          },
+                          "fontSize": {
+                            "type": "static",
+                            "content": "clamp(72px, 18vw, 160px)"
+                          },
+                          "fontWeight": {
+                            "type": "static",
+                            "content": "800"
+                          },
+                          "lineHeight": {
+                            "type": "static",
+                            "content": "1"
+                          },
+                          "letterSpacing": {
+                            "type": "static",
+                            "content": "-0.04em"
+                          },
+                          "color": {
+                            "type": "static",
+                            "content": "var(--color-primary, #2563eb)"
+                          }
+                        },
+                        "children": [
+                          {
+                            "type": "static",
+                            "content": "404"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "type": "element",
+                      "content": {
+                        "elementType": "text",
+                        "semanticType": "h2",
+                        "referencedStyles": {},
+                        "abilities": {},
+                        "style": {
+                          "margin": {
+                            "type": "static",
+                            "content": "16px 0 0 0"
+                          },
+                          "fontSize": {
+                            "type": "static",
+                            "content": "clamp(20px, 4vw, 28px)"
+                          },
+                          "fontWeight": {
+                            "type": "static",
+                            "content": "700"
+                          }
+                        },
+                        "children": [
+                          {
+                            "type": "static",
+                            "content": "Page not found"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "type": "element",
+                      "content": {
+                        "elementType": "text",
+                        "semanticType": "p",
+                        "referencedStyles": {},
+                        "abilities": {},
+                        "style": {
+                          "margin": {
+                            "type": "static",
+                            "content": "12px 0 0 0"
+                          },
+                          "maxWidth": {
+                            "type": "static",
+                            "content": "480px"
+                          },
+                          "fontSize": {
+                            "type": "static",
+                            "content": "16px"
+                          },
+                          "lineHeight": {
+                            "type": "static",
+                            "content": "1.6"
+                          },
+                          "color": {
+                            "type": "static",
+                            "content": "var(--color-on-surface-secondary, #6b7280)"
+                          }
+                        },
+                        "children": [
+                          {
+                            "type": "static",
+                            "content": "The page you were looking for has moved, or never existed. Check the address, or head back to the homepage."
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "type": "element",
+                      "content": {
+                        "elementType": "a",
+                        "referencedStyles": {},
+                        "abilities": {},
+                        "attrs": {
+                          "href": {
+                            "type": "static",
+                            "content": "/"
+                          }
+                        },
+                        "style": {
+                          "display": {
+                            "type": "static",
+                            "content": "inline-flex"
+                          },
+                          "alignItems": {
+                            "type": "static",
+                            "content": "center"
+                          },
+                          "justifyContent": {
+                            "type": "static",
+                            "content": "center"
+                          },
+                          "marginTop": {
+                            "type": "static",
+                            "content": "32px"
+                          },
+                          "padding": {
+                            "type": "static",
+                            "content": "12px 24px"
+                          },
+                          "borderRadius": {
+                            "type": "static",
+                            "content": "var(--border-radius-md, 8px)"
+                          },
+                          "backgroundColor": {
+                            "type": "static",
+                            "content": "var(--color-primary, #2563eb)"
+                          },
+                          "color": {
+                            "type": "static",
+                            "content": "var(--color-on-primary, #ffffff)"
+                          },
+                          "fontWeight": {
+                            "type": "static",
+                            "content": "600"
+                          },
+                          "textDecoration": {
+                            "type": "static",
+                            "content": "none"
+                          }
+                        },
+                        "children": [
+                          {
+                            "type": "static",
+                            "content": "Back to home"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "type": "conditional",
+            "content": {
+              "node": {
+                "type": "element",
+                "content": {
+                  "elementType": "container",
+                  "semanticType": "div",
+                  "referencedStyles": {},
+                  "abilities": {},
+                  "style": {
+                    "width": {
+                      "type": "static",
+                      "content": "100%"
+                    },
+                    "minHeight": {
+                      "type": "static",
+                      "content": "100vh"
+                    },
+                    "display": {
+                      "type": "static",
+                      "content": "flex"
+                    },
+                    "flexDirection": {
+                      "type": "static",
+                      "content": "column"
+                    },
+                    "alignItems": {
+                      "type": "static",
+                      "content": "center"
+                    }
+                  },
+                  "children": [
+                    {
+                      "type": "element",
+                      "content": {
+                        "elementType": "container",
+                        "semanticType": "section",
+                        "name": "ThqFxPageElm",
+                        "referencedStyles": {
+                          "TQ_pnfd6BYZVl": {
+                            "id": "TQ_pnfd6BYZVl",
+                            "type": "style-map",
+                            "content": {
+                              "mapType": "project-referenced",
+                              "referenceId": "fx-page"
+                            }
+                          }
+                        },
+                        "abilities": {},
+                        "attrs": {
+                          "id": {
+                            "type": "static",
+                            "content": "fx-page"
+                          },
+                          "role": {
+                            "type": "static",
+                            "content": "main"
+                          }
+                        },
+                        "children": [
+                          {
+                            "type": "element",
+                            "content": {
+                              "elementType": "container",
+                              "semanticType": "div",
+                              "name": "ThqFxStackElm",
+                              "referencedStyles": {
+                                "TQ_fRi7CTNold": {
+                                  "id": "TQ_fRi7CTNold",
+                                  "type": "style-map",
+                                  "content": {
+                                    "mapType": "project-referenced",
+                                    "referenceId": "fx-stack"
+                                  }
+                                }
+                              },
+                              "abilities": {},
+                              "attrs": {
+                                "id": {
+                                  "type": "static",
+                                  "content": "fx-stack"
+                                }
+                              },
+                              "children": [
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxBoxElm",
+                                    "referencedStyles": {
+                                      "TQ_vlDXbrzUcT": {
+                                        "id": "TQ_vlDXbrzUcT",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-box"
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-set"
+                                      }
+                                    },
+                                    "style": {
+                                      "width": {
+                                        "type": "static",
+                                        "content": "min(320px, 100%)"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "Set width"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxBoxElm",
+                                    "referencedStyles": {
+                                      "TQ_vlDXbrzUcT": {
+                                        "id": "TQ_vlDXbrzUcT",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-box"
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-centre"
+                                      }
+                                    },
+                                    "style": {
+                                      "alignSelf": {
+                                        "type": "static",
+                                        "content": "center"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "Centred"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxBoxElm",
+                                    "referencedStyles": {
+                                      "TQ_vlDXbrzUcT": {
+                                        "id": "TQ_vlDXbrzUcT",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-box"
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-auto"
+                                      }
+                                    },
+                                    "style": {
+                                      "width": {
+                                        "type": "static",
+                                        "content": "min(240px, 100%)"
+                                      },
+                                      "marginLeft": {
+                                        "type": "static",
+                                        "content": "auto"
+                                      },
+                                      "marginRight": {
+                                        "type": "static",
+                                        "content": "auto"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "Automatic margins"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxBoxElm",
+                                    "referencedStyles": {
+                                      "TQ_vlDXbrzUcT": {
+                                        "id": "TQ_vlDXbrzUcT",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-box"
+                                        }
+                                      },
+                                      "TQ_xHw4MWHYcP": {
+                                        "id": "TQ_xHw4MWHYcP",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-half"
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-kept"
+                                      }
+                                    },
+                                    "style": {
+                                      "width": {
+                                        "type": "static",
+                                        "content": "62.5%"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "Kept unit"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "element",
+                            "content": {
+                              "elementType": "container",
+                              "semanticType": "div",
+                              "name": "ThqFxRowElm",
+                              "referencedStyles": {
+                                "TQ_RXiLypsMKz": {
+                                  "id": "TQ_RXiLypsMKz",
+                                  "type": "style-map",
+                                  "content": {
+                                    "mapType": "project-referenced",
+                                    "referenceId": "fx-row"
+                                  }
+                                }
+                              },
+                              "abilities": {},
+                              "attrs": {
+                                "id": {
+                                  "type": "static",
+                                  "content": "fx-row"
+                                }
+                              },
+                              "children": [
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxCardElm",
+                                    "referencedStyles": {
+                                      "TQ_BhYe7p_zB-": {
+                                        "id": "TQ_BhYe7p_zB-",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-card"
+                                        }
+                                      },
+                                      "TQ_QiNDOxU7hh": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 767
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "width": {
+                                              "type": "static",
+                                              "content": "100%"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-card-a"
+                                      }
+                                    },
+                                    "style": {
+                                      "width": {
+                                        "type": "static",
+                                        "content": "min(281px, 100%)"
+                                      },
+                                      "flex": {
+                                        "type": "static",
+                                        "content": "0 1 auto"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "Card A"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxCardElm",
+                                    "referencedStyles": {
+                                      "TQ_BhYe7p_zB-": {
+                                        "id": "TQ_BhYe7p_zB-",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-card"
+                                        }
+                                      },
+                                      "TQ_owsAzNt6sx": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 767
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "width": {
+                                              "type": "static",
+                                              "content": "100%"
+                                            },
+                                            "flexGrow": {
+                                              "type": "static",
+                                              "content": "0"
+                                            },
+                                            "flexBasis": {
+                                              "type": "static",
+                                              "content": "auto"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-card-b"
+                                      }
+                                    },
+                                    "style": {
+                                      "width": {
+                                        "type": "static",
+                                        "content": "auto"
+                                      },
+                                      "flex": {
+                                        "type": "static",
+                                        "content": "2 1 0"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "Card B"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxCardElm",
+                                    "referencedStyles": {
+                                      "TQ_BhYe7p_zB-": {
+                                        "id": "TQ_BhYe7p_zB-",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-card"
+                                        }
+                                      },
+                                      "TQ_cU8zAS_xJr": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 767
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "width": {
+                                              "type": "static",
+                                              "content": "100%"
+                                            },
+                                            "flexShrink": {
+                                              "type": "static",
+                                              "content": "1"
+                                            },
+                                            "alignSelf": {
+                                              "type": "static",
+                                              "content": "auto"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-card-c"
+                                      }
+                                    },
+                                    "style": {
+                                      "width": {
+                                        "type": "static",
+                                        "content": "auto"
+                                      },
+                                      "flex": {
+                                        "type": "static",
+                                        "content": "0 0 auto"
+                                      },
+                                      "alignSelf": {
+                                        "type": "static",
+                                        "content": "flex-end"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "Card C"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "element",
+                            "content": {
+                              "elementType": "container",
+                              "semanticType": "div",
+                              "name": "ThqFxGridElm",
+                              "referencedStyles": {
+                                "TQ_tekLYKGaX9": {
+                                  "id": "TQ_tekLYKGaX9",
+                                  "type": "style-map",
+                                  "content": {
+                                    "mapType": "project-referenced",
+                                    "referenceId": "fx-grid"
+                                  }
+                                }
+                              },
+                              "abilities": {},
+                              "attrs": {
+                                "id": {
+                                  "type": "static",
+                                  "content": "fx-grid"
+                                }
+                              },
+                              "children": [
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxCellElm",
+                                    "referencedStyles": {
+                                      "TQ_uRQ6IOmDZ9": {
+                                        "id": "TQ_uRQ6IOmDZ9",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-cell"
+                                        }
+                                      },
+                                      "TQ_i7TmT7Cy70": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 991
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "gridColumnStart": {
+                                              "type": "static",
+                                              "content": "auto"
+                                            },
+                                            "gridColumnEnd": {
+                                              "type": "static",
+                                              "content": "auto"
+                                            },
+                                            "gridRowStart": {
+                                              "type": "static",
+                                              "content": "auto"
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "TQ_QTF4CJVoDe": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 767
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "order": {
+                                              "type": "static",
+                                              "content": "2"
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "TQ_W54U_0zlD5": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 479
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "order": {
+                                              "type": "static",
+                                              "content": "5"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-g1"
+                                      }
+                                    },
+                                    "style": {
+                                      "gridColumnStart": {
+                                        "type": "static",
+                                        "content": "1"
+                                      },
+                                      "gridColumnEnd": {
+                                        "type": "static",
+                                        "content": "span 2"
+                                      },
+                                      "gridRowStart": {
+                                        "type": "static",
+                                        "content": "1"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "1"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxCellElm",
+                                    "referencedStyles": {
+                                      "TQ_uRQ6IOmDZ9": {
+                                        "id": "TQ_uRQ6IOmDZ9",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-cell"
+                                        }
+                                      },
+                                      "TQ_5EQYPYII0O": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 991
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "gridColumnStart": {
+                                              "type": "static",
+                                              "content": "auto"
+                                            },
+                                            "gridColumnEnd": {
+                                              "type": "static",
+                                              "content": "auto"
+                                            },
+                                            "gridRowStart": {
+                                              "type": "static",
+                                              "content": "auto"
+                                            },
+                                            "gridRowEnd": {
+                                              "type": "static",
+                                              "content": "auto"
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "TQ_E8p1wmWaXk": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 767
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "order": {
+                                              "type": "static",
+                                              "content": "3"
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "TQ_do4J6dt-4z": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 479
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "order": {
+                                              "type": "static",
+                                              "content": "4"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-g2"
+                                      }
+                                    },
+                                    "style": {
+                                      "gridColumnStart": {
+                                        "type": "static",
+                                        "content": "3"
+                                      },
+                                      "gridColumnEnd": {
+                                        "type": "static",
+                                        "content": "span 2"
+                                      },
+                                      "gridRowStart": {
+                                        "type": "static",
+                                        "content": "1"
+                                      },
+                                      "gridRowEnd": {
+                                        "type": "static",
+                                        "content": "span 2"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "2"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxCellElm",
+                                    "referencedStyles": {
+                                      "TQ_uRQ6IOmDZ9": {
+                                        "id": "TQ_uRQ6IOmDZ9",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-cell"
+                                        }
+                                      },
+                                      "TQ_v08Je5bF09": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 991
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "justifySelf": {
+                                              "type": "static",
+                                              "content": "auto"
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "TQ_kpu1rztspF": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 767
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "order": {
+                                              "type": "static",
+                                              "content": "4"
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "TQ_0CKgYWjGMW": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 479
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "order": {
+                                              "type": "static",
+                                              "content": "3"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-g3"
+                                      }
+                                    },
+                                    "style": {
+                                      "justifySelf": {
+                                        "type": "static",
+                                        "content": "start"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "3"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxCellElm",
+                                    "referencedStyles": {
+                                      "TQ_uRQ6IOmDZ9": {
+                                        "id": "TQ_uRQ6IOmDZ9",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-cell"
+                                        }
+                                      },
+                                      "TQ_tSz4GyDWbO": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 767
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "order": {
+                                              "type": "static",
+                                              "content": "1"
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "TQ_esDl7GgKUq": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 479
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "order": {
+                                              "type": "static",
+                                              "content": "2"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-g4"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "4"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxCellElm",
+                                    "referencedStyles": {
+                                      "TQ_uRQ6IOmDZ9": {
+                                        "id": "TQ_uRQ6IOmDZ9",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-cell"
+                                        }
+                                      },
+                                      "TQ_mZ4W3oXOlS": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 767
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "order": {
+                                              "type": "static",
+                                              "content": "5"
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "TQ_RaKjcyvZ6m": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 479
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "order": {
+                                              "type": "static",
+                                              "content": "1"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-g5"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "5"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "element",
+                            "content": {
+                              "elementType": "container",
+                              "semanticType": "div",
+                              "name": "ThqFxAreasElm",
+                              "referencedStyles": {
+                                "TQ_yPRb41R2H0": {
+                                  "id": "TQ_yPRb41R2H0",
+                                  "type": "style-map",
+                                  "content": {
+                                    "mapType": "project-referenced",
+                                    "referenceId": "fx-areas"
+                                  }
+                                }
+                              },
+                              "abilities": {},
+                              "attrs": {
+                                "id": {
+                                  "type": "static",
+                                  "content": "fx-areas"
+                                }
+                              },
+                              "children": [
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxCellElm",
+                                    "referencedStyles": {
+                                      "TQ_uRQ6IOmDZ9": {
+                                        "id": "TQ_uRQ6IOmDZ9",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-cell"
+                                        }
+                                      },
+                                      "TQ_hS4Zte8d-9": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 767
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "gridArea": {
+                                              "type": "static",
+                                              "content": "auto"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-a1"
+                                      }
+                                    },
+                                    "style": {
+                                      "gridArea": {
+                                        "type": "static",
+                                        "content": "summary"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "Summary"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxCellElm",
+                                    "referencedStyles": {
+                                      "TQ_uRQ6IOmDZ9": {
+                                        "id": "TQ_uRQ6IOmDZ9",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-cell"
+                                        }
+                                      },
+                                      "TQ_Dk6OCL7zB5": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 767
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "gridArea": {
+                                              "type": "static",
+                                              "content": "auto"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-a2"
+                                      }
+                                    },
+                                    "style": {
+                                      "gridArea": {
+                                        "type": "static",
+                                        "content": "steps"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "Steps"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxCellElm",
+                                    "referencedStyles": {
+                                      "TQ_uRQ6IOmDZ9": {
+                                        "id": "TQ_uRQ6IOmDZ9",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-cell"
+                                        }
+                                      },
+                                      "TQ_qrv03080dP": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 767
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "gridArea": {
+                                              "type": "static",
+                                              "content": "auto"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-a3"
+                                      }
+                                    },
+                                    "style": {
+                                      "gridArea": {
+                                        "type": "static",
+                                        "content": "about"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "About"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "element",
+                            "content": {
+                              "elementType": "container",
+                              "semanticType": "div",
+                              "name": "ThqFxStackElm",
+                              "referencedStyles": {
+                                "TQ_fRi7CTNold": {
+                                  "id": "TQ_fRi7CTNold",
+                                  "type": "style-map",
+                                  "content": {
+                                    "mapType": "project-referenced",
+                                    "referenceId": "fx-stack"
+                                  }
+                                }
+                              },
+                              "abilities": {},
+                              "attrs": {
+                                "id": {
+                                  "type": "static",
+                                  "content": "fx-media"
+                                }
+                              },
+                              "children": [
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "image",
+                                    "name": "ThqFxImgElm",
+                                    "referencedStyles": {
+                                      "TQ_HTcrc3U6CX": {
+                                        "id": "TQ_HTcrc3U6CX",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-img"
+                                        }
+                                      },
+                                      "TQ_YtDTDWYQi7": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 479
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "aspectRatio": {
+                                              "type": "static",
+                                              "content": "1 / 1"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-img"
+                                      },
+                                      "src": {
+                                        "type": "static",
+                                        "content": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='600'%3E%3Crect width='800' height='600' fill='%23999'/%3E%3C/svg%3E"
+                                      },
+                                      "alt": {
+                                        "type": "static",
+                                        "content": "A grey picture"
+                                      },
+                                      "loading": {
+                                        "type": "static",
+                                        "content": "eager"
+                                      },
+                                      "fetchpriority": {
+                                        "type": "static",
+                                        "content": "high"
+                                      }
+                                    },
+                                    "style": {
+                                      "width": {
+                                        "type": "static",
+                                        "content": "min(400px, 100%)"
+                                      },
+                                      "aspectRatio": {
+                                        "type": "static",
+                                        "content": "16 / 9"
+                                      },
+                                      "objectFit": {
+                                        "type": "static",
+                                        "content": "cover"
+                                      }
+                                    },
+                                    "children": []
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxBoxElm",
+                                    "referencedStyles": {
+                                      "TQ_vlDXbrzUcT": {
+                                        "id": "TQ_vlDXbrzUcT",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-box"
+                                        }
+                                      },
+                                      "TQ_14Xqc8Z7PD": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 767
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "minHeight": {
+                                              "type": "static",
+                                              "content": "120px"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-tall"
+                                      }
+                                    },
+                                    "style": {
+                                      "minHeight": {
+                                        "type": "static",
+                                        "content": "180px"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "At least this tall"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "element",
+                            "content": {
+                              "elementType": "container",
+                              "semanticType": "div",
+                              "name": "ThqFxPinParentElm",
+                              "referencedStyles": {
+                                "TQ_m5BTYKoUou": {
+                                  "id": "TQ_m5BTYKoUou",
+                                  "type": "style-map",
+                                  "content": {
+                                    "mapType": "project-referenced",
+                                    "referenceId": "fx-pin-parent"
+                                  }
+                                }
+                              },
+                              "abilities": {},
+                              "attrs": {
+                                "id": {
+                                  "type": "static",
+                                  "content": "fx-pin-parent"
+                                }
+                              },
+                              "style": {
+                                "position": {
+                                  "type": "static",
+                                  "content": "relative"
+                                }
+                              },
+                              "children": [
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "image",
+                                    "name": "ThqFxImgElm",
+                                    "referencedStyles": {
+                                      "TQ_HTcrc3U6CX": {
+                                        "id": "TQ_HTcrc3U6CX",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-img"
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-pin-img"
+                                      },
+                                      "src": {
+                                        "type": "static",
+                                        "content": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='600'%3E%3Crect width='800' height='600' fill='%23999'/%3E%3C/svg%3E"
+                                      },
+                                      "alt": {
+                                        "type": "static",
+                                        "content": "A grey picture"
+                                      },
+                                      "loading": {
+                                        "type": "static",
+                                        "content": "eager"
+                                      }
+                                    },
+                                    "children": []
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "text",
+                                    "semanticType": "span",
+                                    "name": "ThqFxBadgeElm",
+                                    "referencedStyles": {
+                                      "TQ_sLebibmMyD": {
+                                        "id": "TQ_sLebibmMyD",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-badge"
+                                        }
+                                      },
+                                      "TQ_OqaK9G-P_y": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 479
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "top": {
+                                              "type": "static",
+                                              "content": "8px"
+                                            },
+                                            "right": {
+                                              "type": "static",
+                                              "content": "8px"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-badge"
+                                      }
+                                    },
+                                    "style": {
+                                      "position": {
+                                        "type": "static",
+                                        "content": "absolute"
+                                      },
+                                      "top": {
+                                        "type": "static",
+                                        "content": "12px"
+                                      },
+                                      "right": {
+                                        "type": "static",
+                                        "content": "12px"
+                                      },
+                                      "zIndex": {
+                                        "type": "static",
+                                        "content": "2"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "static",
+                                        "content": "New"
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxBoxElm",
+                                    "referencedStyles": {
+                                      "TQ_vlDXbrzUcT": {
+                                        "id": "TQ_vlDXbrzUcT",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-box"
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-caption"
+                                      }
+                                    },
+                                    "style": {
+                                      "position": {
+                                        "type": "static",
+                                        "content": "absolute"
+                                      },
+                                      "left": {
+                                        "type": "static",
+                                        "content": "24px"
+                                      },
+                                      "right": {
+                                        "type": "static",
+                                        "content": "24px"
+                                      },
+                                      "bottom": {
+                                        "type": "static",
+                                        "content": "16px"
+                                      },
+                                      "width": {
+                                        "type": "static",
+                                        "content": "min(300px, calc(100% - 24px - 24px))"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "Caption"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "element",
+                            "content": {
+                              "elementType": "container",
+                              "semanticType": "div",
+                              "name": "ThqFxStackElm",
+                              "referencedStyles": {
+                                "TQ_fRi7CTNold": {
+                                  "id": "TQ_fRi7CTNold",
+                                  "type": "style-map",
+                                  "content": {
+                                    "mapType": "project-referenced",
+                                    "referenceId": "fx-stack"
+                                  }
+                                },
+                                "TQ_l-4PmPNBVY": {
+                                  "type": "style-map",
+                                  "content": {
+                                    "conditions": [
+                                      {
+                                        "conditionType": "screen-size",
+                                        "maxWidth": 767
+                                      }
+                                    ],
+                                    "mapType": "inlined",
+                                    "styles": {
+                                      "paddingLeft": {
+                                        "type": "static",
+                                        "content": "1rem"
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "abilities": {},
+                              "attrs": {
+                                "id": {
+                                  "type": "static",
+                                  "content": "fx-spacing"
+                                }
+                              },
+                              "style": {
+                                "paddingTop": {
+                                  "type": "dynamic",
+                                  "content": {
+                                    "referenceType": "token",
+                                    "id": "--dl-layout-space-halfunit",
+                                    "fallback": ""
+                                  }
+                                },
+                                "paddingBottom": {
+                                  "type": "dynamic",
+                                  "content": {
+                                    "referenceType": "token",
+                                    "id": "--dl-layout-space-halfunit",
+                                    "fallback": ""
+                                  }
+                                },
+                                "paddingRight": {
+                                  "type": "static",
+                                  "content": "1.5rem"
+                                },
+                                "paddingLeft": {
+                                  "type": "static",
+                                  "content": "1.5rem"
+                                },
+                                "rowGap": {
+                                  "type": "dynamic",
+                                  "content": {
+                                    "referenceType": "token",
+                                    "id": "--dl-layout-space-halfunit",
+                                    "fallback": ""
+                                  }
+                                },
+                                "marginTop": {
+                                  "type": "static",
+                                  "content": "2rem"
+                                }
+                              },
+                              "children": [
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "button",
+                                    "name": "ThqFxButtonElm",
+                                    "referencedStyles": {
+                                      "TQ_Y0e8tTbQX2": {
+                                        "id": "TQ_Y0e8tTbQX2",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-button"
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-button"
+                                      }
+                                    },
+                                    "style": {
+                                      "paddingTop": {
+                                        "type": "static",
+                                        "content": "0.75em"
+                                      },
+                                      "paddingBottom": {
+                                        "type": "static",
+                                        "content": "0.75em"
+                                      },
+                                      "paddingLeft": {
+                                        "type": "static",
+                                        "content": "1.5em"
+                                      },
+                                      "paddingRight": {
+                                        "type": "static",
+                                        "content": "1.5em"
+                                      },
+                                      "alignSelf": {
+                                        "type": "static",
+                                        "content": "flex-start"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "static",
+                                        "content": "Buy"
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "text",
+                                    "semanticType": "p",
+                                    "name": "ThqFxTextElm",
+                                    "referencedStyles": {
+                                      "TQ_5DwmzD9uVa": {
+                                        "id": "TQ_5DwmzD9uVa",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-text"
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-text"
+                                      }
+                                    },
+                                    "style": {
+                                      "fontSize": {
+                                        "type": "static",
+                                        "content": "clamp(1rem, 0.75rem + 1em, 1.5rem)"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "static",
+                                        "content": "A line of text"
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "element",
+                            "content": {
+                              "elementType": "container",
+                              "semanticType": "div",
+                              "name": "ThqFxHeavyElm",
+                              "referencedStyles": {
+                                "TQ_o2nEuilnVI": {
+                                  "id": "TQ_o2nEuilnVI",
+                                  "type": "style-map",
+                                  "content": {
+                                    "mapType": "project-referenced",
+                                    "referenceId": "fx-heavy"
+                                  }
+                                }
+                              },
+                              "abilities": {},
+                              "attrs": {
+                                "id": {
+                                  "type": "static",
+                                  "content": "fx-heavy"
+                                }
+                              },
+                              "children": [
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxHeavyMidElm",
+                                    "referencedStyles": {
+                                      "TQ_AUvjz1n3La": {
+                                        "id": "TQ_AUvjz1n3La",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-heavy-mid"
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-heavy-mid"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "container",
+                                          "semanticType": "div",
+                                          "name": "ThqFxHeavyLeafElm",
+                                          "referencedStyles": {
+                                            "TQ_YUJ61bKFvY": {
+                                              "id": "TQ_YUJ61bKFvY",
+                                              "type": "style-map",
+                                              "content": {
+                                                "mapType": "project-referenced",
+                                                "referenceId": "fx-heavy-leaf"
+                                              }
+                                            }
+                                          },
+                                          "abilities": {},
+                                          "attrs": {
+                                            "id": {
+                                              "type": "static",
+                                              "content": "fx-three"
+                                            }
+                                          },
+                                          "style": {
+                                            "width": {
+                                              "type": "static",
+                                              "content": "min(300px, 100%)"
+                                            }
+                                          },
+                                          "children": [
+                                            {
+                                              "type": "element",
+                                              "content": {
+                                                "elementType": "text",
+                                                "semanticType": "span",
+                                                "referencedStyles": {},
+                                                "abilities": {},
+                                                "children": [
+                                                  {
+                                                    "type": "static",
+                                                    "content": "Three classes win"
+                                                  }
+                                                ]
+                                              }
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "container",
+                                          "semanticType": "div",
+                                          "name": "ThqFxTwoElm",
+                                          "referencedStyles": {
+                                            "TQ_7-3BfdzD7z": {
+                                              "id": "TQ_7-3BfdzD7z",
+                                              "type": "style-map",
+                                              "content": {
+                                                "mapType": "project-referenced",
+                                                "referenceId": "fx-two"
+                                              }
+                                            }
+                                          },
+                                          "abilities": {},
+                                          "attrs": {
+                                            "id": {
+                                              "type": "static",
+                                              "content": "fx-two"
+                                            }
+                                          },
+                                          "style": {
+                                            "width": {
+                                              "type": "static",
+                                              "content": "min(300px, 100%)"
+                                            }
+                                          },
+                                          "children": [
+                                            {
+                                              "type": "element",
+                                              "content": {
+                                                "elementType": "text",
+                                                "semanticType": "span",
+                                                "referencedStyles": {},
+                                                "abilities": {},
+                                                "children": [
+                                                  {
+                                                    "type": "static",
+                                                    "content": "Own value wins"
+                                                  }
+                                                ]
+                                              }
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "element",
+                            "content": {
+                              "elementType": "container",
+                              "semanticType": "div",
+                              "name": "ThqFxStackElm",
+                              "referencedStyles": {
+                                "TQ_fRi7CTNold": {
+                                  "id": "TQ_fRi7CTNold",
+                                  "type": "style-map",
+                                  "content": {
+                                    "mapType": "project-referenced",
+                                    "referenceId": "fx-stack"
+                                  }
+                                }
+                              },
+                              "abilities": {},
+                              "attrs": {
+                                "id": {
+                                  "type": "static",
+                                  "content": "fx-pair"
+                                }
+                              },
+                              "children": [
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "referencedStyles": {},
+                                    "abilities": {},
+                                    "style": {
+                                      "display": {
+                                        "type": "static",
+                                        "content": "flex"
+                                      },
+                                      "flexDirection": {
+                                        "type": "static",
+                                        "content": "row"
+                                      },
+                                      "flexWrap": {
+                                        "type": "static",
+                                        "content": "wrap"
+                                      },
+                                      "gap": {
+                                        "type": "static",
+                                        "content": "12px"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "container",
+                                          "semanticType": "div",
+                                          "name": "ThqFxBoxElm",
+                                          "referencedStyles": {
+                                            "TQ_vlDXbrzUcT": {
+                                              "id": "TQ_vlDXbrzUcT",
+                                              "type": "style-map",
+                                              "content": {
+                                                "mapType": "project-referenced",
+                                                "referenceId": "fx-box"
+                                              }
+                                            }
+                                          },
+                                          "abilities": {},
+                                          "attrs": {
+                                            "id": {
+                                              "type": "static",
+                                              "content": "fx-w1"
+                                            }
+                                          },
+                                          "children": [
+                                            {
+                                              "type": "element",
+                                              "content": {
+                                                "elementType": "text",
+                                                "semanticType": "span",
+                                                "referencedStyles": {},
+                                                "abilities": {},
+                                                "children": [
+                                                  {
+                                                    "type": "static",
+                                                    "content": "First of two"
+                                                  }
+                                                ]
+                                              }
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "container",
+                                          "semanticType": "div",
+                                          "name": "ThqFxBoxElm",
+                                          "referencedStyles": {
+                                            "TQ_vlDXbrzUcT": {
+                                              "id": "TQ_vlDXbrzUcT",
+                                              "type": "style-map",
+                                              "content": {
+                                                "mapType": "project-referenced",
+                                                "referenceId": "fx-box"
+                                              }
+                                            }
+                                          },
+                                          "abilities": {},
+                                          "attrs": {
+                                            "id": {
+                                              "type": "static",
+                                              "content": "fx-w2"
+                                            }
+                                          },
+                                          "children": [
+                                            {
+                                              "type": "element",
+                                              "content": {
+                                                "elementType": "text",
+                                                "semanticType": "span",
+                                                "referencedStyles": {},
+                                                "abilities": {},
+                                                "children": [
+                                                  {
+                                                    "type": "static",
+                                                    "content": "Second of two"
+                                                  }
+                                                ]
+                                              }
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "element",
+                            "content": {
+                              "elementType": "container",
+                              "semanticType": "div",
+                              "name": "ThqFxFitElm",
+                              "referencedStyles": {
+                                "TQ_8uwaKnrRyN": {
+                                  "id": "TQ_8uwaKnrRyN",
+                                  "type": "style-map",
+                                  "content": {
+                                    "mapType": "project-referenced",
+                                    "referenceId": "fx-fit"
+                                  }
+                                }
+                              },
+                              "abilities": {},
+                              "attrs": {
+                                "id": {
+                                  "type": "static",
+                                  "content": "fx-fit"
+                                }
+                              },
+                              "style": {
+                                "minWidth": {
+                                  "type": "static",
+                                  "content": "min(276px, 100%)"
+                                }
+                              },
+                              "children": [
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxBoxElm",
+                                    "referencedStyles": {
+                                      "TQ_vlDXbrzUcT": {
+                                        "id": "TQ_vlDXbrzUcT",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-box"
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-fit-child"
+                                      }
+                                    },
+                                    "style": {
+                                      "width": {
+                                        "type": "static",
+                                        "content": "min(260px, 100%)"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "Set inside a fitting parent"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "element",
+                            "content": {
+                              "elementType": "container",
+                              "semanticType": "div",
+                              "name": "ThqFxLinksElm",
+                              "referencedStyles": {
+                                "TQ_ccgOiuDZ5a": {
+                                  "id": "TQ_ccgOiuDZ5a",
+                                  "type": "style-map",
+                                  "content": {
+                                    "mapType": "project-referenced",
+                                    "referenceId": "fx-links"
+                                  }
+                                }
+                              },
+                              "abilities": {},
+                              "attrs": {
+                                "id": {
+                                  "type": "static",
+                                  "content": "fx-links"
+                                }
+                              },
+                              "children": [
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "text",
+                                    "semanticType": "h3",
+                                    "name": "ThqFxCellElm",
+                                    "referencedStyles": {
+                                      "TQ_uRQ6IOmDZ9": {
+                                        "id": "TQ_uRQ6IOmDZ9",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-cell"
+                                        }
+                                      },
+                                      "TQ_xs2_gacf76": {
+                                        "type": "style-map",
+                                        "content": {
+                                          "conditions": [
+                                            {
+                                              "conditionType": "screen-size",
+                                              "maxWidth": 767
+                                            }
+                                          ],
+                                          "mapType": "inlined",
+                                          "styles": {
+                                            "gridColumnStart": {
+                                              "type": "static",
+                                              "content": "2"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "abilities": {
+                                      "link": {
+                                        "type": "url",
+                                        "content": {
+                                          "url": {
+                                            "type": "static",
+                                            "content": "https://example.com"
+                                          },
+                                          "newTab": false
+                                        }
+                                      }
+                                    },
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-link-h"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "static",
+                                        "content": "Linked heading"
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxCellElm",
+                                    "referencedStyles": {
+                                      "TQ_uRQ6IOmDZ9": {
+                                        "id": "TQ_uRQ6IOmDZ9",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-cell"
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-link-d"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "Beside it"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "element",
+                            "content": {
+                              "elementType": "container",
+                              "semanticType": "div",
+                              "name": "ThqFxRowElm",
+                              "referencedStyles": {
+                                "TQ_RXiLypsMKz": {
+                                  "id": "TQ_RXiLypsMKz",
+                                  "type": "style-map",
+                                  "content": {
+                                    "mapType": "project-referenced",
+                                    "referenceId": "fx-row"
+                                  }
+                                }
+                              },
+                              "abilities": {},
+                              "attrs": {
+                                "id": {
+                                  "type": "static",
+                                  "content": "fx-comp-row"
+                                }
+                              },
+                              "children": [
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "container",
+                                    "semanticType": "div",
+                                    "name": "ThqFxCardElm",
+                                    "referencedStyles": {
+                                      "TQ_BhYe7p_zB-": {
+                                        "id": "TQ_BhYe7p_zB-",
+                                        "type": "style-map",
+                                        "content": {
+                                          "mapType": "project-referenced",
+                                          "referenceId": "fx-card"
+                                        }
+                                      }
+                                    },
+                                    "abilities": {},
+                                    "attrs": {
+                                      "id": {
+                                        "type": "static",
+                                        "content": "fx-comp-beside"
+                                      }
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "element",
+                                        "content": {
+                                          "elementType": "text",
+                                          "semanticType": "span",
+                                          "referencedStyles": {},
+                                          "abilities": {},
+                                          "children": [
+                                            {
+                                              "type": "static",
+                                              "content": "Beside a component"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "type": "element",
+                                  "content": {
+                                    "elementType": "component",
+                                    "dependency": {
+                                      "type": "local"
+                                    },
+                                    "semanticType": "Chip",
+                                    "referencedStyles": {},
+                                    "abilities": {},
+                                    "attrs": {
+                                      "rootClassName": {
+                                        "type": "comp-style",
+                                        "content": "rootClassName"
+                                      }
+                                    },
+                                    "children": []
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              "value": "Home",
+              "reference": {
+                "type": "dynamic",
+                "content": {
+                  "referenceType": "state",
+                  "id": "route"
+                }
+              },
+              "importDefinitions": {}
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "Chip": {
+      "propDefinitions": {
+        "rootClassName": {
+          "id": "TQ_3t3D7lfObF",
+          "defaultValue": "",
+          "type": "string"
+        }
+      },
+      "stateDefinitions": {},
+      "node": {
+        "type": "element",
+        "content": {
+          "elementType": "container",
+          "semanticType": "div",
+          "referencedStyles": {
+            "TQ_LFMx1jDyS1": {
+              "type": "style-map",
+              "content": {
+                "mapType": "component-referenced",
+                "content": {
+                  "type": "dynamic",
+                  "content": {
+                    "referenceType": "prop",
+                    "id": "rootClassName"
+                  }
+                }
+              }
+            }
+          },
+          "abilities": {},
+          "attrs": {
+            "id": {
+              "type": "static",
+              "content": "fx-comp-root"
+            }
+          },
+          "style": {
+            "display": {
+              "type": "static",
+              "content": "flex"
+            },
+            "backgroundColor": {
+              "type": "static",
+              "content": "#dfe"
+            },
+            "paddingTop": {
+              "type": "static",
+              "content": "12px"
+            },
+            "paddingBottom": {
+              "type": "static",
+              "content": "12px"
+            }
+          },
+          "children": [
+            {
+              "type": "element",
+              "content": {
+                "elementType": "text",
+                "name": "ThqChip-labelElm",
+                "referencedStyles": {},
+                "abilities": {},
+                "children": [
+                  {
+                    "type": "static",
+                    "content": "A component"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "name": "Chip",
+      "styleSetDefinitions": {
+        "rootClassName": {
+          "content": {
+            "flex": {
+              "type": "static",
+              "content": "2 1 0"
+            },
+            "minHeight": {
+              "type": "static",
+              "content": "90px"
+            }
+          },
+          "conditions": [],
+          "type": "reusable-component-style-override"
+        }
+      }
+    }
+  },
+  "resources": {
+    "items": {},
+    "resourceMappers": {}
+  }
+}

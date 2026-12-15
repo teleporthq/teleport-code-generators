@@ -229,6 +229,23 @@ export const configContentGenerator = (options: FrameWorkConfigOptions, t = type
   )
 
   const globalContextWrapper = ASTBuilders.createJSXTag('GlobalProvider', [jsxComponent])
+  if (isNextIntlUsed) {
+    // The page's own route parameters per language (a details page addressed
+    // by a translated slug), for the language switcher's links.
+    globalContextWrapper.openingElement.attributes.push(
+      t.jsxAttribute(
+        t.jsxIdentifier('tqLocaleParams'),
+        t.jsxExpressionContainer(
+          t.optionalMemberExpression(
+            t.identifier('pageProps'),
+            t.identifier('tqLocaleParams'),
+            false,
+            true
+          )
+        )
+      )
+    )
+  }
 
   const nextIntlWrapper = ASTBuilders.createJSXTag('NextIntlProvider', [globalContextWrapper])
   nextIntlWrapper.openingElement.attributes.push(

@@ -22,13 +22,21 @@ const ENV = {
   TELEPORT_DB_CONNECTION_STRING: 'postgres://store',
 }
 
-// A pg whose order read answers `order`, and whose writes succeed.
-const scriptedPg = (order: Record<string, unknown>) => {
+// A pg whose order read answers `order`, and whose writes succeed (and are
+// kept in `writes`, when given).
+const scriptedPg = (order: Record<string, unknown>, writes?: unknown[][]) => {
   function Client(): Record<string, unknown> {
     return {
       connect: async (): Promise<void> => undefined,
-      query: async (text: string) =>
-        /^SELECT/.test(text) ? { rows: [order] } : { rowCount: 1, rows: [] },
+      query: async (text: string, params?: unknown[]) => {
+        if (/^SELECT/.test(text)) {
+          return { rows: [order] }
+        }
+        if (writes) {
+          writes.push([text, params])
+        }
+        return { rowCount: 1, rows: [] }
+      },
       end: async (): Promise<void> => undefined,
     }
   }
@@ -40,11 +48,13 @@ const deliver = async (
   event: unknown,
   host: string,
   order: Record<string, unknown> = {},
-  env: Record<string, string> = {}
+  env: Record<string, string> = {},
+  invoiceAnswer: Record<string, unknown> = { invoiceId: 'inv-1', invoiceNumber: 'INV-0001' },
+  writes?: unknown[][]
 ): Promise<FetchCall[]> => {
   const requireShim = (id: string) => {
     if (id === 'pg') {
-      return scriptedPg(order)
+      return scriptedPg(order, writes)
     }
     if (id.endsWith('/utils/payments')) {
       return {
@@ -60,7 +70,7 @@ const deliver = async (
   new Function('module', 'exports', 'require', source)(module, {}, requireShim)
   return withEnv({ ...ENV, ...env }, () =>
     withFetch(
-      () => ({ status: 200, body: { invoiceId: 'inv-1', invoiceNumber: 'INV-0001' } }),
+      () => ({ status: 200, body: invoiceAnswer }),
       async (calls) => {
         await module.exports(
           {
@@ -161,6 +171,71 @@ describe('legacy webhook self-calls: the secret, to the store only', () => {
     )
     expectStoreCalls(calls, ['/api/invoices/generate', '/api/ecommerce/order-notification'])
   })
+
+  it.each([
+    [
+      'Stripe',
+      generateStripeWebhookCode(invoices, notifications),
+      {
+        id: 'evt_3',
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: 'cs_3',
+            payment_status: 'paid',
+            payment_intent: 'pi_3',
+            amount_total: 1000,
+            currency: 'usd',
+            metadata: { orderId: 'order-1' },
+          },
+        },
+      },
+      { total_amount: '10.00', gift_card_amount: '0', currency: 'USD' },
+    ],
+    [
+      'PayPal',
+      generatePaypalWebhookCode(invoices, notifications),
+      {
+        id: 'WH-3',
+        event_type: 'PAYMENT.CAPTURE.COMPLETED',
+        resource: {
+          id: 'CAP-3',
+          status: 'COMPLETED',
+          amount: { value: '30.00', currency_code: 'USD' },
+          custom_id: JSON.stringify({ orderId: 'order-1', orderNumber: 'ORD-1' }),
+        },
+      },
+      { status: 'pending', payment_status: 'unpaid', currency: 'USD', total_amount: '30.00' },
+    ],
+  ])(
+    '%s: the order keeps the signed invoice link, and the log names its route only',
+    async (_, source, event, order) => {
+      const signed = '/api/invoices/inv-1/pdf?access=1828093413.' + 'k'.repeat(43)
+      const writes: unknown[][] = []
+      const logs: unknown[][] = []
+      const spy = jest.spyOn(console, 'info').mockImplementation((...args: unknown[]) => {
+        logs.push(args)
+      })
+      try {
+        await deliver(
+          source,
+          event,
+          'shop.example',
+          order,
+          {},
+          { invoiceId: 'inv-1', invoiceNumber: 'INV-0001', pdfUrl: signed, storageUrl: signed },
+          writes
+        )
+      } finally {
+        spy.mockRestore()
+      }
+      const linked = writes.filter(([text]) => /invoice_pdf_url/.test(String(text)))
+      expect(linked).toHaveLength(1)
+      expect(linked[0][1]).toContain(signed)
+      expect(JSON.stringify(logs)).toContain('pdf=/api/invoices/inv-1/pdf')
+      expect(JSON.stringify(logs)).not.toContain('access=')
+    }
+  )
 
   it("passes the deployment's password wall on every self-call when it has one, and only then", async () => {
     const paidCheckout = {

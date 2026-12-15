@@ -164,7 +164,12 @@ describe('a retried payment and a regeneration finishing the same invoice', () =
       alreadyIssued: true,
       invoiceId: invoice.id,
       invoiceNumber: 'INV-0001',
-      pdfUrl: '/api/invoices/' + String(invoice.id) + '/pdf',
+      // The route with its signed key, which opens it without a sign-in.
+      pdfUrl: expect.stringMatching(
+        new RegExp(
+          '^/api/invoices/' + String(invoice.id) + '/pdf\\?access=[0-9]+\\.[A-Za-z0-9_-]{43}$'
+        )
+      ),
     })
     expect(store.db.row('teleport_orders', ORDER_ID)).toMatchObject({ invoice_id: invoice.id })
   })

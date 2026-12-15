@@ -1,4 +1,9 @@
-import { FileType, ProjectPlugin, ProjectPluginStructure } from '@teleporthq/teleport-types'
+import {
+  FileType,
+  ProjectPlugin,
+  ProjectPluginStructure,
+  ProjectUIDL,
+} from '@teleporthq/teleport-types'
 import { getDatabaseDriverDependencies } from '@teleporthq/teleport-plugin-next-workflows'
 import { injectSiblingIntoApp } from '../app-sibling-injection'
 import { ensureDataSourceUtilityModule } from '../data-source-utility-plugin'
@@ -13,6 +18,7 @@ import {
   buildSearchRouteSource,
   PAGES_INDEX_FILE,
   SEARCH_ROUTE,
+  SearchRouteLocales,
   SearchRouteSection,
 } from './search-route'
 import {
@@ -29,6 +35,16 @@ const INSTANT_SEARCH_INDEX_FILE_KEY = 'instant-search-index'
 const routeFile = (route: string): { path: string[]; name: string } => {
   const segments = route.split('/').filter(Boolean)
   return { path: ['pages', ...segments.slice(0, -1)], name: segments[segments.length - 1] }
+}
+
+/** The site's languages, for a project with internationalization; else null. */
+const searchRouteLocales = (uidl: ProjectUIDL): SearchRouteLocales | null => {
+  const i18n = uidl.internationalization
+  const defaultLocale = i18n?.main?.locale
+  if (!i18n || !defaultLocale) {
+    return null
+  }
+  return { locales: Object.keys(i18n.languages || {}), defaultLocale }
 }
 
 /**
@@ -106,7 +122,8 @@ export class NextInstantSearchProjectPlugin implements ProjectPlugin {
             sections,
             pagesSearched
               ? `${toRoot}/${[...PAGES_INDEX_FILE.path, PAGES_INDEX_FILE.name].join('/')}.json`
-              : null
+              : null,
+            searchRouteLocales(uidl)
           ),
         },
       ],

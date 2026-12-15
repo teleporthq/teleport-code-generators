@@ -2074,7 +2074,8 @@ export const generateElementHandler = (et: ElementTriggerInfo): string => {
         // __execWf resolves undefined when the run threw, so only a finished
         // run reports.
         `    return __execWf(__wfConfig_${safeId}, triggerContext, __wfServerUrls_${safeId}).then(function(ctx) { if (ctx) { ${TRACK_LEAD_SOURCE(
-          elementId
+          elementId,
+          config.adsLead !== false
         )} } return ctx; });\n` +
         `  }`
       )

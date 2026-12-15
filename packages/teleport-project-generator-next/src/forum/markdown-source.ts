@@ -29,47 +29,59 @@ function escapeHtml(text) {
 }
 
 // A URL a link may point at: http(s) only, nothing that could leave the
-// attribute (the text is already escaped, so quotes are entities by now).
+// attribute (the text is already escaped, so quotes are entities by now) and
+// no placeholder of a tag (see inline).
 function linkUrl(raw) {
   var url = String(raw || '').trim();
-  return /^https?:\\/\\/[^\\s]+$/i.test(url) ? url : null;
+  return /^https?:\\/\\/[^\\s"'<>\\u0000]+$/i.test(url) ? url : null;
 }
 
 function imageUrl(raw) {
   var url = String(raw || '').trim();
-  if (!/^[^\\s]+$/.test(url)) return null;
+  if (!/^[^\\s"'<>\\u0000]+$/.test(url)) return null;
   if (/^https:\\/\\//i.test(url)) return url;
   return STORAGE_BASE && url.indexOf(STORAGE_BASE) === 0 ? url : null;
 }
 
-// Inline marks on ONE escaped line. Code spans are lifted out first so their
-// content is never formatted, then put back as <code>.
+// Inline marks on ONE escaped line. Every tag a pass writes is lifted out at
+// once into a placeholder (NUL, number, NUL; the member's text has no NUL), so
+// no later pass sees an attribute an earlier one wrote and none can open it.
+// The tags go back in at the end; a tag never holds a placeholder.
 function inline(text) {
-  var spans = [];
-  var out = text.replace(/\`([^\`\\n]+)\`/g, function (_m, code) {
-    spans.push('<code>' + code + '</code>');
-    return '\\u0000' + (spans.length - 1) + '\\u0000';
-  });
+  var tags = [];
+  var words = [];
+  var lift = function (html, plain) {
+    tags.push(html);
+    words.push(plain || '');
+    return '\\u0000' + (tags.length - 1) + '\\u0000';
+  };
+  var link = function (href) { return '<a href="' + href + '" rel="nofollow ugc noopener" target="_blank">'; };
+  var out = text.replace(/\`([^\`\\n]+)\`/g, function (_m, code) { return lift('<code>' + code + '</code>', code); });
   out = out.replace(/!\\[([^\\]]*)\\]\\(([^\\s()]+)\\)/g, function (_m, alt, url) {
     var src = imageUrl(url);
-    return src ? '<img src="' + src + '" alt="' + alt + '" loading="lazy" />' : alt;
+    // A code span in the alt text is kept as its words.
+    var altText = alt.replace(/\\u0000(\\d+)\\u0000/g, function (_n, index) { return words[Number(index)]; });
+    return src ? lift('<img src="' + src + '" alt="' + altText + '" loading="lazy" />') : alt;
   });
   out = out.replace(/\\[([^\\]]+)\\]\\(([^\\s()]+)\\)/g, function (_m, label, url) {
     var href = linkUrl(url);
-    return href
-      ? '<a href="' + href + '" rel="nofollow ugc noopener" target="_blank">' + label + '</a>'
-      : label;
+    return href ? lift(link(href)) + label + lift('</a>') : label;
   });
-  // A bare address in the text is linked too; one already inside a tag is left.
-  out = out.replace(/(^|[\\s(])(https?:\\/\\/[^\\s<)]+)/g, function (_m, lead, url) {
-    return lead + '<a href="' + url + '" rel="nofollow ugc noopener" target="_blank">' + url + '</a>';
+  // A bare address in the text is linked too; one inside a tag is a placeholder by now.
+  out = out.replace(/(^|[\\s(])(https?:\\/\\/[^\\s<>)"'\\u0000]+)/g, function (_m, lead, url) {
+    return lead + lift(link(url) + url + '</a>');
   });
-  out = out.replace(/\\*\\*([^*\\n]+)\\*\\*/g, '<strong>$1</strong>');
-  out = out.replace(/(^|[^\\w*])\\*([^*\\n]+)\\*(?!\\w)/g, '$1<em>$2</em>');
-  out = out.replace(/(^|[^\\w_])_([^_\\n]+)_(?!\\w)/g, '$1<em>$2</em>');
-  out = out.replace(/~~([^~\\n]+)~~/g, '<s>$1</s>');
-  out = out.replace(/(^|[^\\w@])@([a-z0-9_]{3,40})\\b/gi, '$1<em class="forum-mention">@$2</em>');
-  return out.replace(/\\u0000(\\d+)\\u0000/g, function (_m, index) { return spans[Number(index)]; });
+  var mark = function (tag) {
+    return function (_m, lead, inner) { return lead + lift('<' + tag + '>') + inner + lift('</' + tag + '>'); };
+  };
+  out = out.replace(/()\\*\\*([^*\\n]+)\\*\\*/g, mark('strong'));
+  out = out.replace(/(^|[^\\w*])\\*([^*\\n]+)\\*(?!\\w)/g, mark('em'));
+  out = out.replace(/(^|[^\\w_])_([^_\\n]+)_(?!\\w)/g, mark('em'));
+  out = out.replace(/()~~([^~\\n]+)~~/g, mark('s'));
+  out = out.replace(/(^|[^\\w@])@([a-z0-9_]{3,40})\\b/gi, function (_m, lead, handle) {
+    return lead + lift('<em class="forum-mention">@' + handle + '</em>');
+  });
+  return out.replace(/\\u0000(\\d+)\\u0000/g, function (_m, index) { return tags[Number(index)]; });
 }
 
 function paragraph(lines) {
@@ -157,7 +169,7 @@ function blocks(lines, depth) {
 
 // Markdown (member text) -> HTML made only of the tags above.
 function renderForumMarkdown(markdown) {
-  var text = String(markdown == null ? '' : markdown).slice(0, MAX_LENGTH).replace(/\\r\\n?/g, '\\n');
+  var text = String(markdown == null ? '' : markdown).slice(0, MAX_LENGTH).replace(/\\r\\n?/g, '\\n').replace(/\\u0000/g, '');
   return blocks(escapeHtml(text).split('\\n'), 0);
 }
 

@@ -29,6 +29,11 @@ import {
  * faked: its Postgres database, the PDF service and the email provider.
  */
 
+// The signed key an invoice link carries: `?access=<expiry seconds>.<base64url HMAC-SHA256>`.
+const SIGNED_KEY = /\?access=[0-9]+\.[A-Za-z0-9_-]{43}/
+const withoutKey = (text: string): string =>
+  text.replace(new RegExp(SIGNED_KEY.source, 'g'), '?access=<key>')
+
 describe('Regenerate emails the buyer the invoice their payment could not', () => {
   runsAsTheStore()
 
@@ -86,16 +91,26 @@ describe('Regenerate emails the buyer the invoice their payment could not', () =
     ])
   })
 
+  // Either way the link is the store's own protected route, as a whole address,
+  // with the signed key that opens it without a sign-in: a copy in runtime
+  // storage is private.
   it.each([
     [
       'served from the database',
       false,
-      (invoiceId: string) => '/api/invoices/' + invoiceId + '/pdf',
+      (invoiceId: string) => 'https://shop.test/api/invoices/' + invoiceId + '/pdf',
     ],
-    ['in runtime storage', true, () => 'https://cdn.test/INV-0001.pdf'],
+    [
+      'with a private copy in runtime storage',
+      true,
+      (invoiceId: string) => 'https://shop.test/api/invoices/' + invoiceId + '/pdf',
+    ],
   ])(
     'sends exactly the email the payment would have sent — sender, template, attachment, language, and the link of a PDF %s',
     async (_, storageConfigured, expectedLink) => {
+      // The site's configured address: the payment's self-call and the admin's
+      // request name the same site in the link.
+      process.env.NEXTAUTH_URL = 'https://shop.test'
       // A payment the PDF service served: the invoice email it sends.
       const paidOk = openStore()
       paidOk.storage.configured = storageConfigured
@@ -114,20 +129,21 @@ describe('Regenerate emails the buyer the invoice their payment could not', () =
       expect(paidDown.emails).toHaveLength(1)
       const atRegeneration = paidDown.emails[0]
 
-      // Nothing differs but the invoice's own id, inside a database link.
+      // Nothing differs but the invoice's own id and the key signed for it,
+      // inside a database link.
       const sameLink = (message: PostmarkMessage, id: string): PostmarkMessage => ({
         ...message,
-        HtmlBody: message.HtmlBody.split(id).join('<invoice id>'),
+        HtmlBody: withoutKey(message.HtmlBody.split(id).join('<invoice id>')),
       })
       expect(sameLink(atRegeneration, String(invoice.id))).toEqual(
         sameLink(atPayment, paidInvoiceId)
       )
       // The buyer's language (the order is Spanish), not the merchant's German admin.
       expect(atRegeneration.Subject).toBe('Factura INV-0001')
-      expect(atRegeneration.HtmlBody).toBe(
+      expect(withoutKey(atRegeneration.HtmlBody)).toBe(
         '<p>Hola Ana Pop, factura INV-0001 por €100.00: ' +
           expectedLink(String(invoice.id)) +
-          '</p>'
+          '?access=<key></p>'
       )
     }
   )
@@ -243,7 +259,9 @@ describe('Regenerate emails the buyer the invoice their payment could not', () =
     expect(store.db.row('teleport_orders', ORDER_ID)).toMatchObject({
       invoice_id: invoice.id,
       invoice_number: 'INV-0001',
-      invoice_pdf_url: '/api/invoices/' + String(invoice.id) + '/pdf',
+      invoice_pdf_url: expect.stringMatching(
+        new RegExp('^/api/invoices/' + String(invoice.id) + '/pdf' + SIGNED_KEY.source + '$')
+      ),
     })
     // The provider was asked once and refused: the ledger says so, the
     // order's history does not claim an email went out, the log names it.

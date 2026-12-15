@@ -126,6 +126,18 @@ describe('addAttributeToJSXTag', () => {
       ).value
     ).toBe(1)
   })
+
+  // The HTML importer stores a bare boolean attribute as the string 'true'.
+  // React warns on `open="true"`: it must print as a bare JSX boolean.
+  it('prints an imported "true" on a boolean attribute as a bare boolean', () => {
+    const details = createJSXTag('details')
+    addAttributeToJSXTag(details, 'open', 'true')
+    const track = createJSXTag('track')
+    addAttributeToJSXTag(track, 'default', 'true')
+
+    expect(generate(details).code).toBe('<details open></details>')
+    expect(generate(track).code).toBe('<track default></track>')
+  })
 })
 
 describe('addAttributeToJSXTag with text a JSX attribute string cannot hold', () => {

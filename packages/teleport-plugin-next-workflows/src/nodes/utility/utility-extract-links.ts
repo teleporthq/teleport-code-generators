@@ -1,4 +1,5 @@
 import { NodeHandlerGenerator, handlerToString } from '../types'
+import { withPublicFetch } from '../general/public-fetch-code'
 
 async function utility_extract_links(config: any, context: Record<string, unknown>) {
   let text = config.text || ''
@@ -9,7 +10,8 @@ async function utility_extract_links(config: any, context: Record<string, unknow
 
   try {
     if (url) {
-      const response = await fetch(url)
+      // Only a public address: the URL may come from the visitor.
+      const response = await __tqPublicFetch(url)
       if (!response.ok) {
         return { links: [], error: 'Failed to fetch URL: HTTP ' + response.status }
       }
@@ -146,6 +148,6 @@ export const utilityExtractLinks: NodeHandlerGenerator = {
   nodeType: 'utility-extract-links',
   executionEnv: 'server',
   generateHandler(): string {
-    return handlerToString(utility_extract_links)
+    return withPublicFetch(handlerToString(utility_extract_links))
   },
 }

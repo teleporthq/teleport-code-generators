@@ -213,6 +213,20 @@ function resolveI18nField(record, snakeCol, camelCol, currentLang, mainLang) {
   return null
 }
 
+// A row's slug in each language of the site (locales, the main one included):
+// what resolveI18nField shows in that language - its own copy, else the main
+// slug. Its addresses for the hreflang links and the language switcher; a
+// language with no usable slug at all is left out.
+function localizedSlugByLocale(record, locales, mainLang) {
+  var out = {}
+  if (!record || !Array.isArray(locales)) return out
+  for (var l = 0; l < locales.length; l++) {
+    var value = resolveI18nField(record, 'slug', 'slug', locales[l], mainLang)
+    if (typeof value === 'string' && value.trim()) out[locales[l]] = value.trim()
+  }
+  return out
+}
+
 // Asset URL Resolution with TTL-based caching
 var __assetUrlCache = {}
 var __assetMapCache = null

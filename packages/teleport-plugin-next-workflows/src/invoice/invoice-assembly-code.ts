@@ -5,6 +5,32 @@ import { CONFIGURED_NEXTAUTH_URL_EXPRESSION } from '../configured-nextauth-url'
 import { generateSelfCallHeadersCode } from '../self-call-headers'
 
 /**
+ * How long the invoice link in an invoice email, or on its order, opens the
+ * PDF without a sign-in: a year, so a buyer who checked out as a guest can
+ * still open their invoice long after the purchase.
+ */
+export const INVOICE_LINK_VALID_DAYS = 365
+
+/**
+ * `invoiceLinkSignature(invoiceId, expires, secret)` as ES5 source, shared by
+ * the code that signs an invoice link (`signedInvoicePath`) and the PDF route
+ * that checks it. The key is derived from the app secret under its own label,
+ * so the signature means nothing anywhere else the secret signs; the message
+ * is the invoice id and the expiry (whole seconds since the epoch), so a link
+ * opens one invoice until that time and no other.
+ */
+export const INVOICE_LINK_SIGNATURE_CODE = `
+var INVOICE_LINK_KEY_LABEL = 'teleport-invoice-link:v1';
+var INVOICE_LINK_VALID_SECONDS = ${INVOICE_LINK_VALID_DAYS} * 24 * 3600;
+
+function invoiceLinkSignature(invoiceId, expires, secret) {
+  var crypto = require('crypto');
+  var key = crypto.createHmac('sha256', String(secret)).update(INVOICE_LINK_KEY_LABEL).digest();
+  return crypto.createHmac('sha256', key).update(String(invoiceId) + '|' + String(expires)).digest('base64')
+    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+}`
+
+/**
  * `utils/invoices/invoice-assembly.js` — turns an order, and whatever a caller
  * states over it, into the invoice the PDF is rendered from.
  *
@@ -136,10 +162,11 @@ function requestBaseUrl(req) {
 }
 
 // Runtime storage configuration. When all three are set, the generated PDF
-// is also POSTed to the storage worker so consumers (e.g. the payment
-// webhook) can store a persistent URL on the order record. Missing/invalid
-// config silently skips the upload — the in-DB PDF (served via
-// /api/invoices/[id]/pdf) is always available as a fallback.
+// is also kept as a PRIVATE file there: an invoice names its buyer, their
+// address and what they bought, so its copy has no public address. The invoice
+// and its order link /api/invoices/[id]/pdf, which serves the PDF kept in the
+// database to the buyer, an admin or the store's server code only. Missing or
+// invalid config skips the upload; the database copy is always there.
 // Uploads the rendered invoice PDF through THIS project's own
 // \`/api/runtime-storage/upload\` route — the exact same path that the
 // admin-panel asset uploader uses (client-side \`file-storage-upload\`
@@ -149,9 +176,12 @@ function requestBaseUrl(req) {
 //      (the proxy), so invoice and admin uploads can never drift.
 //   2. When runtime storage is not configured, the proxy returns
 //      HTTP 500 with \`{ error: 'Runtime storage is not configured' }\`.
-//      We surface that as the upload failure reason so the
-//      \`invoice_pdf_url\` column stays empty instead of silently
-//      holding a stale/fake URL.
+//      We surface that as the upload failure reason; no storage file id is
+//      recorded then.
+//
+// Resolves to \`{ fileId }\`: the storage file holding the copy (empty when
+// the upload failed), which the invoice row remembers. Never a storage
+// address: nothing may link the copy.
 //
 // \`baseUrl\` is the live request origin (see \`requestBaseUrl\`). The
 // self-fetch pattern is necessary because the routes run server-side, where
@@ -161,21 +191,23 @@ ${generateSelfCallHeadersCode()}
 async function uploadInvoicePdfToRuntimeStorage(pdfBuffer, fileName, baseUrl) {
   if (!baseUrl) {
     console.error('[invoice] Runtime storage: cannot compute proxy URL (baseUrl missing). Skipping upload.');
-    return { storageUrl: '', error: 'baseUrl missing' };
+    return { fileId: '', error: 'baseUrl missing' };
   }
   if (typeof Blob === 'undefined' || typeof FormData === 'undefined' || typeof fetch === 'undefined') {
     console.error('[invoice] Runtime storage: Node runtime missing Blob/FormData/fetch (requires Node >= 18). Skipping upload.');
-    return { storageUrl: '', error: 'node runtime too old' };
+    return { fileId: '', error: 'node runtime too old' };
   }
   try {
     var proxyUrl = String(baseUrl).replace(/\\/+$/, '') + '/api/runtime-storage/upload';
-    console.info('[invoice] Runtime storage: POST ' + proxyUrl + ' (' + pdfBuffer.length + ' bytes, fileName=' + fileName + ', folder=invoices)');
+    console.info('[invoice] Runtime storage: POST ' + proxyUrl + ' (' + pdfBuffer.length + ' bytes, fileName=' + fileName + ', folder=invoices, private)');
     var blob = new Blob([pdfBuffer], { type: 'application/pdf' });
     var form = new FormData();
     form.append('file', blob, fileName);
     form.append('folder', 'invoices');
+    form.append('private', 'true');
     // The upload route serves the store's own server code without the limits
-    // it puts on a visitor's upload; only server code can present the secret.
+    // it puts on a visitor's upload, private files included; only server code
+    // can present the secret.
     var res = await fetch(proxyUrl, {
       method: 'POST',
       headers: __selfCallHeaders({}),
@@ -187,28 +219,41 @@ async function uploadInvoicePdfToRuntimeStorage(pdfBuffer, fileName, baseUrl) {
       var reason = (data && (data.error || data.message)) || ('HTTP ' + res.status);
       console.error('[invoice] Runtime storage: upload FAILED via proxy — ' + reason +
         ' (this is expected in dev when RUNTIME_STORAGE_URL / RUNTIME_STORAGE_API_KEY / RUNTIME_STORAGE_PROJECT_ID are unset in .env)');
-      return { storageUrl: '', error: reason };
+      return { fileId: '', error: reason };
     }
     var files = Array.isArray(data.files) ? data.files : [];
     var first = files.length > 0 ? files[0] : null;
-    var resolvedUrl = first && first.url ? String(first.url) : (data.url ? String(data.url) : '');
     var resolvedId = first && first.id ? String(first.id) : (data.id ? String(data.id) : '');
-    if (resolvedUrl) {
-      console.info('[invoice] Runtime storage: upload OK — fileId=' + (resolvedId || '(missing)') + ', storageUrl=' + resolvedUrl);
+    if (resolvedId) {
+      console.info('[invoice] Runtime storage: private copy stored — fileId=' + resolvedId);
     } else {
-      console.error('[invoice] Runtime storage: proxy returned 2xx but no url in payload — ' + JSON.stringify(data).slice(0, 500));
+      console.error('[invoice] Runtime storage: proxy returned 2xx but no file id in its answer');
     }
-    return { storageUrl: resolvedUrl, fileId: resolvedId };
+    return { fileId: resolvedId };
   } catch (err) {
     console.error('[invoice] Runtime storage: upload threw — ' + (err && err.message));
-    return { storageUrl: '', error: (err && err.message) || 'upload threw' };
+    return { fileId: '', error: (err && err.message) || 'upload threw' };
   }
 }
 
-// Remembers which runtime-storage file holds the invoice's PDF, so a later
-// regeneration can delete the copy it supersedes. A write of its own, after
-// the URL is saved: a table without the column must never cost the invoice
-// its PDF link.
+${INVOICE_LINK_SIGNATURE_CODE}
+
+// The invoice's route with a signed key that opens it without a sign-in until
+// the key expires (INVOICE_LINK_VALID_SECONDS): the link the invoice email and
+// the order carry, so a buyer who checked out as a guest can open their
+// invoice. It opens this one invoice only. Empty without the app secret; the
+// plain route then asks for a sign-in.
+function signedInvoicePath(invoiceId) {
+  var secret = process.env.NEXTAUTH_SECRET || '';
+  if (!invoiceId || !secret || secret.indexOf('teleporthq.secrets.') === 0) return '';
+  var expires = Math.floor(Date.now() / 1000) + INVOICE_LINK_VALID_SECONDS;
+  return '/api/invoices/' + invoiceId + '/pdf?access=' + expires + '.' + invoiceLinkSignature(invoiceId, expires, secret);
+}
+
+// Remembers which runtime-storage file holds the invoice's latest PDF. A
+// regeneration keeps the copy it supersedes: an older invoice's copy is public
+// and its address is in emails already sent. A write of its own: a table
+// without the column must never cost the invoice its PDF.
 async function recordStoredInvoicePdfKey(invoiceId, fileId) {
   try {
     await dataAccess.updateInvoice(invoiceId, { pdf_storage_key: fileId || null });
@@ -217,10 +262,10 @@ async function recordStoredInvoicePdfKey(invoiceId, fileId) {
   }
 }
 
-// Deletes a superseded copy of an invoice PDF from runtime storage, by the file
-// id its upload returned. Best effort: with storage unconfigured, or the file
-// already gone, there is nothing left to do — the invoice no longer points at
-// it either way.
+// Deletes a copy of an invoice PDF from runtime storage, by the file id its
+// upload returned: only the copy a regeneration has just uploaded and could not
+// link to its order. Best effort: with storage unconfigured, or the file
+// already gone, there is nothing left to do — nothing points at it either way.
 async function deleteStoredInvoicePdf(fileId) {
   var storageUrl = process.env.RUNTIME_STORAGE_URL;
   var apiKey = process.env.RUNTIME_STORAGE_API_KEY;
@@ -571,6 +616,7 @@ function assembleInvoiceData(body, hydratedOrder, hydratedItems) {
 
 module.exports = {
   requestBaseUrl: requestBaseUrl,
+  signedInvoicePath: signedInvoicePath,
   uploadInvoicePdfToRuntimeStorage: uploadInvoicePdfToRuntimeStorage,
   recordStoredInvoicePdfKey: recordStoredInvoicePdfKey,
   deleteStoredInvoicePdf: deleteStoredInvoicePdf,

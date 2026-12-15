@@ -1,4 +1,5 @@
 import { NodeHandlerGenerator, handlerToString } from '../types'
+import { withPublicFetch } from '../general/public-fetch-code'
 
 async function utility_scrape_website(config: any, context: Record<string, unknown>) {
   const url = config.url
@@ -77,26 +78,14 @@ async function utility_scrape_website(config: any, context: Record<string, unkno
     return false
   }
 
+  // Only public addresses, every redirect checked: the URL (and every page a
+  // crawl follows) may come from the visitor.
   async function fetchPage(pageUrl: string) {
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
-    let timeoutId: ReturnType<typeof setTimeout> | null = null
-    const fetchOpts: Record<string, any> = {
-      headers: { 'User-Agent': userAgent, ...headers },
-      redirect: 'follow',
-    }
-
-    if (controller) {
-      fetchOpts.signal = controller.signal
-      timeoutId = setTimeout(function () {
-        controller!.abort()
-      }, timeout)
-    }
-
     try {
-      const response = await fetch(pageUrl, fetchOpts)
-      if (timeoutId !== null) {
-        clearTimeout(timeoutId)
-      }
+      const response = await __tqPublicFetch(pageUrl, {
+        headers: { 'User-Agent': userAgent, ...headers },
+        timeoutMs: timeout,
+      })
 
       if (!response.ok) {
         return { html: null, status: response.status, error: 'HTTP ' + response.status }
@@ -113,9 +102,6 @@ async function utility_scrape_website(config: any, context: Record<string, unkno
       const html = await response.text()
       return { html, status: response.status, error: null }
     } catch (err: unknown) {
-      if (timeoutId !== null) {
-        clearTimeout(timeoutId)
-      }
       if ((err as Error).name === 'AbortError') {
         return { html: null, status: 0, error: 'Timeout' }
       }
@@ -254,8 +240,9 @@ async function utility_scrape_website(config: any, context: Record<string, unkno
     }
     try {
       const robotsUrl = new URL('/robots.txt', url).href
-      const resp = await fetch(robotsUrl, {
+      const resp = await __tqPublicFetch(robotsUrl, {
         headers: { 'User-Agent': userAgent },
+        timeoutMs: timeout,
       })
       if (!resp.ok) {
         return
@@ -397,6 +384,6 @@ export const utilityScrapeWebsite: NodeHandlerGenerator = {
     cheerio: '^1.0.0-rc.12',
   },
   generateHandler(): string {
-    return handlerToString(utility_scrape_website)
+    return withPublicFetch(handlerToString(utility_scrape_website))
   },
 }

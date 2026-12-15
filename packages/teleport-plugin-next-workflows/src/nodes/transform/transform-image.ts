@@ -1,4 +1,5 @@
 import { NodeHandlerGenerator, handlerToString } from '../types'
+import { withPublicFetch } from '../general/public-fetch-code'
 
 async function transform_image(config: any, context: Record<string, unknown>) {
   const operation = config.operation || 'resize'
@@ -51,7 +52,8 @@ async function transform_image(config: any, context: Record<string, unknown>) {
       }
       inputBuffer = (globalThis as any).Buffer.from(b64, 'base64')
     } else {
-      const response = await fetch(imageUrl)
+      // Only a public address: the URL may come from the visitor.
+      const response = await __tqPublicFetch(imageUrl)
       if (!response.ok) {
         return { result: null, error: 'Failed to fetch image: HTTP ' + response.status }
       }
@@ -187,7 +189,7 @@ async function transform_image(config: any, context: Record<string, unknown>) {
         if (!watermarkUrl) {
           return { result: null, error: 'Watermark requires watermarkUrl' }
         }
-        const wmResponse = await fetch(watermarkUrl)
+        const wmResponse = await __tqPublicFetch(watermarkUrl)
         if (!wmResponse.ok) {
           return { result: null, error: 'Failed to fetch watermark: HTTP ' + wmResponse.status }
         }
@@ -276,6 +278,6 @@ export const transformImage: NodeHandlerGenerator = {
     sharp: '^0.33.0',
   },
   generateHandler(): string {
-    return handlerToString(transform_image)
+    return withPublicFetch(handlerToString(transform_image))
   },
 }

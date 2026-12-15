@@ -2,6 +2,7 @@ import { StringUtils, UIDLUtils } from '@teleporthq/teleport-shared'
 import {
   ASTUtils,
   StyleBuilders,
+  StyleUtils,
   ASTBuilders,
   ParsedASTNode,
   createClassConditionExpression,
@@ -32,8 +33,27 @@ interface StyledJSXConfig {
  */
 const SHIPPED_COMPONENT_TYPE = /^(Tq[A-Z]|RichTextEditor$)/
 
+/* A static value the plain CSS exports leave out (an unclosed function, a
+   second declaration run into the value) is left out here too, and `content`
+   is repaired the same way: one page, one result in every export. A `{{ … }}`
+   template is code, not CSS text, and is kept as written. */
+const withoutInvalidValues = (style: Record<string, UIDLStyleValue>) =>
+  Object.keys(style).reduce((valid: Record<string, UIDLStyleValue>, key) => {
+    const value = style[key]
+    const isTemplate = typeof value.content === 'string' && value.content.includes('{{')
+    if (value.type !== 'static' || isTemplate) {
+      valid[key] = value
+      return valid
+    }
+    const checked = StyleUtils.getContentOfStyleObject({ [key]: value })
+    if (key in checked) {
+      valid[key] = { ...value, content: checked[key] as typeof value.content }
+    }
+    return valid
+  }, {})
+
 const transformStyle = (style: Record<string, UIDLStyleValue>, propsPrefix: string) =>
-  UIDLUtils.transformDynamicStyles(style, (styleValue) => {
+  UIDLUtils.transformDynamicStyles(withoutInvalidValues(style), (styleValue) => {
     switch (styleValue.content.referenceType) {
       case 'token':
         return `var(${StringUtils.generateCSSVariableName(styleValue.content.id)})`

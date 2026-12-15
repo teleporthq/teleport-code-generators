@@ -1360,7 +1360,9 @@ function readOwnerHeatmapToken() {
   }
 }
 
-function heatmapUrl(token, path, vc) {
+// The token is not part of the address: it goes in the x-heatmap-token header
+// (showOwnerHeatmap), so no request log on the way keeps it.
+function heatmapUrl(path, vc) {
   const to = new Date()
   const from = new Date(to.getTime() - HEAT_RANGE_DAYS * 86400000)
   let tz = 'UTC'
@@ -1373,9 +1375,7 @@ function heatmapUrl(token, path, vc) {
     SERVER_URL.replace(/\\/$/, '') +
     '/stats/public/heatmap/' +
     PUBLIC_KEY +
-    '?token=' +
-    encodeURIComponent(token) +
-    '&path=' +
+    '?path=' +
     encodeURIComponent(path) +
     '&vc=' +
     vc +
@@ -1683,7 +1683,7 @@ export function showOwnerHeatmap(token) {
   }
   const vc = viewportClass()
   const path = window.location.pathname || '/'
-  return fetch(heatmapUrl(token, path, vc), { method: 'GET' })
+  return fetch(heatmapUrl(path, vc), { method: 'GET', headers: { 'x-heatmap-token': token } })
     .then(function (response) {
       if (!response || response.status >= 400 || typeof response.json !== 'function') {
         throw new Error('heatmap unavailable')
@@ -2169,3 +2169,89 @@ export function resetCommerceView() {
   reportedViewKey = null
 }
 `
+
+// ── Ad pixels (`lib/teleport-ad-pixels.js`) ─────────────────────────────────
+// A site with ad pixels gets this tracker with two additions: every commerce
+// step is mirrored to `window.tpAdPixels` after its dedupe (`claimPurchase`),
+// and every outcome after the lead dedupe (`claimLead`) but BEFORE the
+// "analytics off" and server-only guards, so the pixels hear events on a site
+// without Teleport analytics and hear `booking_made`. A site without ad pixels
+// keeps TRACKER_SOURCE byte for byte. The additions are made at exact anchors;
+// a tracker edit that moves one fails the ad pixels tests, never a site build
+// without pixels.
+
+const MIRROR_TO_AD_PIXELS_SOURCE = [
+  '// Ad pixels hear what the tracker hears (lib/teleport-ad-pixels.js decides',
+  '// whether they may run). Guarded: never a throw into a checkout.',
+  'function mirrorToAdPixels(name, detail) {',
+  '  try {',
+  "    if (typeof window !== 'undefined' && window.tpAdPixels && typeof window.tpAdPixels.track === 'function') {",
+  '      window.tpAdPixels.track(name, detail)',
+  '    }',
+  '  } catch (e) {',
+  '    /* never break the host page */',
+  '  }',
+  '}',
+  '',
+  '',
+].join('\n')
+
+const LEAD_CLAIM_LINES = [
+  "    const info = detail && typeof detail === 'object' ? detail : {}",
+  "    if (name === 'lead' && !claimLead(info.recordId != null ? String(info.recordId) : info.rid != null ? String(info.rid) : '')) {",
+  '      return',
+  '    }',
+]
+
+const OUTCOME_HEAD = [
+  'function trackOutcome(name, detail) {',
+  '  try {',
+  "    if (typeof name !== 'string' || !name || SERVER_ONLY_OUTCOMES.indexOf(name) !== -1) {",
+  '      return',
+  '    }',
+  '    if (!initialized || !isTrackingPossible() || !pageLoadId) {',
+  '      return',
+  '    }',
+  ...LEAD_CLAIM_LINES,
+  '',
+].join('\n')
+
+const OUTCOME_HEAD_WITH_AD_PIXELS = [
+  MIRROR_TO_AD_PIXELS_SOURCE + 'function trackOutcome(name, detail) {',
+  '  try {',
+  "    if (typeof name !== 'string' || !name) {",
+  '      return',
+  '    }',
+  ...LEAD_CLAIM_LINES,
+  '    mirrorToAdPixels(name, info)',
+  '    if (SERVER_ONLY_OUTCOMES.indexOf(name) !== -1) {',
+  '      return',
+  '    }',
+  '    if (!initialized || !isTrackingPossible() || !pageLoadId) {',
+  '      return',
+  '    }',
+  '',
+].join('\n')
+
+const COMMERCE_MIRROR_ANCHOR = '    pushToDataLayer(name, detail)\n'
+
+const AD_PIXELS_EDITS: Array<[string, string]> = [
+  [OUTCOME_HEAD, OUTCOME_HEAD_WITH_AD_PIXELS],
+  [COMMERCE_MIRROR_ANCHOR, COMMERCE_MIRROR_ANCHOR + '    mirrorToAdPixels(name, detail)\n'],
+]
+
+/** The tracker source; with `adPixels`, it also feeds `lib/teleport-ad-pixels.js`. */
+export function buildTrackerSource(adPixels: boolean): string {
+  if (!adPixels) {
+    return TRACKER_SOURCE
+  }
+  return AD_PIXELS_EDITS.reduce((source, [anchor, replacement]) => {
+    const at = source.indexOf(anchor)
+    if (at === -1 || source.indexOf(anchor, at + 1) !== -1) {
+      throw new Error(
+        'tracker-source: the ad pixels anchor is missing or repeated: ' + anchor.split('\n')[0]
+      )
+    }
+    return source.slice(0, at) + replacement + source.slice(at + anchor.length)
+  }, TRACKER_SOURCE)
+}

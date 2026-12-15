@@ -321,6 +321,51 @@ describe('per-table read routes — money and customer tables are read only by t
     expect(plain.queries.join('\n')).toMatch(/LIMIT 12/)
   })
 
+  it('refuses a browser every raw statement in an app with no secret, as it does with one', async () => {
+    // Without the secret nothing tells the app's own calls apart, so every
+    // caller is treated as a browser: no raw statement reaches the database,
+    // whatever it names or however it spells it.
+    const closed = bootTableRoute('teleport_products', ADMIN_ROLES, { appSecret: null })
+    for (const rawQuery of [
+      'SELECT code FROM teleport_gift_cards',
+      'SELECT * FROM "teleport_vouchers"',
+      'WITH c AS (SELECT id FROM public.teleport_voucher_redemptions) SELECT * FROM c',
+      "SELECT 1 /* teleport_products */ FROM Teleport_Gift_Card_Transactions -- 'x'",
+      // The rendered gift-card email carries the full code.
+      'SELECT body_html FROM teleport_sent_emails',
+      // ⛔ A dollar-quoted body holding a lone apostrophe used to open a
+      // "literal" that swallowed the rest of the statement, table name
+      // included — Postgres runs it happily.
+      "SELECT $$it's$$, code FROM teleport_gift_cards",
+      "SELECT $tag$don't$tag$ AS a, balance FROM teleport_gift_cards",
+      // An escape string, and an unterminated literal (unreadable ⇒ refused).
+      "SELECT E'\\'' AS a, code FROM teleport_gift_cards",
+      "SELECT 'unterminated, code FROM teleport_products",
+      // Spellings a name scan cannot see: a Unicode-escaped identifier (\\005f
+      // is the underscore), and functions that run SQL text or dump tables.
+      'SELECT code FROM U&"teleport\\005fgift_cards"',
+      "SELECT query_to_xml('select code from teleport_gift_cards', true, false, '')",
+      "SELECT database_to_xml(true, false, '')",
+      // Quote and comment markers inside a quoted identifier, `$` and `E`
+      // inside an identifier, and the planner statistics.
+      'SELECT code AS "x\'", balance FROM teleport_gift_cards -- \'',
+      'SELECT 1 AS "--", code, balance FROM teleport_gift_cards',
+      'SELECT code AS a$b$, balance FROM teleport_gift_cards AS g$b$',
+      "SELECT CASE WHEN true THEN 'a' ELSE'\\' END, code FROM teleport_vouchers -- '",
+      "SELECT histogram_bounds::text FROM pg_stats WHERE tablename = 'teleport_vouchers'",
+      "SELECT 1 FROM team_members WHERE name = 'teleport_gift_cards'",
+      "SELECT $$it's fine$$ /* a /* nested */ note */ FROM team_members",
+      "SELECT 1 FROM teleport_products WHERE name = 'teleport_gift_cards'",
+      'SELECT title, author_email FROM teleport_blog_posts',
+    ]) {
+      const refused = await closed({ handler: 'handler', query: { rawQuery } })
+      expect(refused.status).toBe(403)
+      expect(refused.queries).toEqual([])
+    }
+    // The ordinary read of the table is unchanged.
+    expect((await closed({ handler: 'handler' })).status).toBe(200)
+  })
+
   it('refuses a browser every raw statement in an app deployed without its secret', async () => {
     // Every app with server routes is generated with a secret. Deployed
     // without it, no caller can prove it is the app's own server, so the route

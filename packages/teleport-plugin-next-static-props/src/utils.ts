@@ -23,7 +23,9 @@ export const generateInitialPropsAST = (
   /** What the page's read hands the resource after its params (`{ as: 'visitor' }`). */
   readArguments: () => types.Expression[] = () => [],
   /** False when the page's reader is served no row of the table: it renders without one. */
-  entityReadable: boolean = true
+  entityReadable: boolean = true,
+  /** The page's address is a translatable column: see `LocalizedRoute`. */
+  localizedRoute: LocalizedRoute | null = null
 ) => {
   // Destructure params from context so expr-type resource params can reference `params` directly
   const paramsDestructureAST = types.variableDeclaration('const', [
@@ -57,7 +59,8 @@ export const generateInitialPropsAST = (
           skipI18n,
           useServerSideProps,
           readArguments,
-          entityReadable
+          entityReadable,
+          localizedRoute
         ),
       ]),
       types.catchClause(
@@ -146,7 +149,8 @@ const computePropsAST = (
   skipI18n?: boolean,
   useServerSideProps?: boolean,
   readArguments: () => types.Expression[] = () => [],
-  entityReadable: boolean = true
+  entityReadable: boolean = true,
+  localizedRoute: LocalizedRoute | null = null
 ) => {
   const funcParams: types.ObjectProperty[] = Object.keys(
     initialPropsData.resource?.params || {}
@@ -297,6 +301,18 @@ const computePropsAST = (
                 true
               )
             ),
+            ...(localizedRoute
+              ? [
+                  types.objectProperty(
+                    types.identifier(LOCALE_PARAMS_PROP),
+                    ASTUtils.parseJSExpressionAsAST(
+                      `tqLocaleParamsOf(${LOCALIZED_VALUES}, ${JSON.stringify(
+                        localizedRoute.param
+                      )})`
+                    )
+                  ),
+                ]
+              : []),
           ]),
           false,
           false
@@ -315,7 +331,157 @@ const computePropsAST = (
     notFoundAST,
     ...computeOwnRowPreferenceAST(initialPropsData, funcParams, fetchCallAST),
     ...computeEntityRedirectAST(initialPropsData, skipI18n, revalidateProperty),
+    ...computeLocalizedAddressAST(initialPropsData, localizedRoute, revalidateProperty),
     returnAST,
+  ]
+}
+
+/**
+ * A details page whose address is a TRANSLATABLE column: `/blog/[slug]` over a
+ * table that keeps `es_slug`, `ja_slug` beside `slug`.
+ *
+ * The read matches the address in every language of the column, so without
+ * this `/es/blog/<the Japanese slug>` rendered the Spanish post — a second page
+ * of it under the Spanish site, at an address in another language. A language
+ * of the site owns exactly one address per row: its own slug, or the main
+ * language's while the row has no slug of its own in it — the address that
+ * language's listings link to.
+ */
+export interface LocalizedRoute {
+  /** The route parameter, which is also the row field holding the address. */
+  param: string
+  /** The page's path, a segment per entry: `['blog', '[slug]']`. */
+  segments: string[]
+}
+
+/** The page prop with the route parameters of the page in each language (the language switcher, hreflang). */
+export const LOCALE_PARAMS_PROP = 'tqLocaleParams'
+
+const LOCALIZED_VALUES = 'localizedRouteValues'
+
+/**
+ * Emitted beside a page with a `LocalizedRoute` (see the plugin):
+ *
+ * - `tqLocalizedRouteValues(row, param, context)`: the row's address in each
+ *   language of the site. The row was read in the request's language, so its
+ *   own value is that language's address (a row served as stored keeps its
+ *   `<locale>_<param>` copy beside it, which wins). Every other language reads
+ *   the row's per-language map (`slugByLocale`, which a content post and a
+ *   product carry) or, for a row served as stored, its copies — the main
+ *   language's value where a language has none. A language that cannot be
+ *   worked out is left out rather than guessed.
+ * - `tqLocaleParamsOf(values, param)`: `{ es: { slug: 'hola-mundo' } }`.
+ */
+export const LOCALIZED_ROUTE_CODE = `function tqLocalizedRouteValues(row, param, context) {
+  var values = {}
+  if (!row || typeof row !== 'object' || !context) return values
+  var locales = Array.isArray(context.locales) ? context.locales : []
+  var main = context.defaultLocale
+  var present = function (value) {
+    return value !== undefined && value !== null && String(value) !== ''
+  }
+  var copyOf = function (locale) {
+    return locale === main ? undefined : row[locale + '_' + param]
+  }
+  var byLocale = param === 'slug' && row.slugByLocale && typeof row.slugByLocale === 'object' ? row.slugByLocale : null
+  var stored = locales.some(function (locale) {
+    return locale !== main && Object.prototype.hasOwnProperty.call(row, locale + '_' + param)
+  })
+  locales.forEach(function (locale) {
+    var value
+    if (locale === context.locale) value = present(copyOf(locale)) ? copyOf(locale) : row[param]
+    else if (byLocale) value = present(byLocale[locale]) ? byLocale[locale] : byLocale[main]
+    else if (stored) value = present(copyOf(locale)) ? copyOf(locale) : row[param]
+    if (present(value)) values[locale] = String(value)
+  })
+  return values
+}
+
+function tqLocaleParamsOf(values, param) {
+  var params = {}
+  Object.keys(values).forEach(function (locale) {
+    var entry = {}
+    entry[param] = values[locale]
+    params[locale] = entry
+  })
+  return params
+}`
+
+/**
+ * The row the page found may be named by its address in ANOTHER language
+ * (`/es/blog/<Japanese slug>`, a language switch that kept the address, an old
+ * link): it answers with a 301 to its address in the page's language, so a
+ * language of the site has one page per row. Never while the site builds —
+ * Next.js fails the whole build on a redirect there, and the paths it builds
+ * are the main language's own addresses anyway.
+ *
+ *   const localizedRouteValues = tqLocalizedRouteValues(response?.data?.[0], 'slug', context)
+ *   if (process.env.NEXT_PHASE !== 'phase-production-build' &&
+ *       localizedRouteValues[context.locale] !== undefined &&
+ *       localizedRouteValues[context.locale] !== String(params?.['slug'] ?? '')) {
+ *     return { redirect: { destination: '/blog/<address>' (locale-prefixed), statusCode: 301 }, revalidate }
+ *   }
+ */
+const computeLocalizedAddressAST = (
+  initialPropsData: UIDLInitialPropsData,
+  localizedRoute: LocalizedRoute | null,
+  revalidateProperty: () => types.ObjectProperty | null
+): types.Statement[] => {
+  if (!localizedRoute) {
+    return []
+  }
+  const param = JSON.stringify(localizedRoute.param)
+  const address = `${LOCALIZED_VALUES}[context.locale]`
+  const valuesAST = types.variableDeclaration('const', [
+    types.variableDeclarator(
+      types.identifier(LOCALIZED_VALUES),
+      types.callExpression(types.identifier('tqLocalizedRouteValues'), [
+        ASTUtils.generateMemberExpressionASTFromPath([
+          'response',
+          ...ASTUtils.parseValuePath(initialPropsData.exposeAs.valuePath || []),
+        ]),
+        types.stringLiteral(localizedRoute.param),
+        types.identifier('context'),
+      ])
+    ),
+  ])
+  const segments = localizedRoute.segments.map((segment) => {
+    if (segment === `[${localizedRoute.param}]`) {
+      return `encodeURIComponent(${address})`
+    }
+    const dynamic = segment.match(/^\[(.+)\]$/)
+    return dynamic
+      ? `encodeURIComponent(String(params?.[${JSON.stringify(dynamic[1])}] ?? ''))`
+      : JSON.stringify(segment)
+  })
+  const destination = ASTUtils.parseJSExpressionAsAST(`'/' + [${segments.join(', ')}].join('/')`)
+  const condition = ASTUtils.parseJSExpressionAsAST(
+    `process.env.NEXT_PHASE !== 'phase-production-build' && ${address} !== undefined && ${address} !== String(params?.[${param}] ?? '')`
+  )
+  return [
+    valuesAST,
+    types.ifStatement(
+      condition,
+      types.blockStatement([
+        types.returnStatement(
+          types.objectExpression(
+            [
+              types.objectProperty(
+                types.identifier('redirect'),
+                types.objectExpression([
+                  types.objectProperty(
+                    types.identifier('destination'),
+                    localeAwareDestination(destination, false)
+                  ),
+                  types.objectProperty(types.identifier('statusCode'), types.numericLiteral(301)),
+                ])
+              ),
+              revalidateProperty(),
+            ].filter(Boolean)
+          )
+        ),
+      ])
+    ),
   ]
 }
 

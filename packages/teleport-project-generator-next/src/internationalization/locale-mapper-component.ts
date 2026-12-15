@@ -133,9 +133,88 @@ export const ensureRouterHook = (
 }
 
 /**
+ * Name, in a language switcher's component, of the page's own route
+ * parameters per language: the details page's `tqLocaleParams` page prop,
+ * which `_app` hands to `GlobalProvider` (see `configContentGenerator`).
+ */
+const LOCALE_PARAMS = 'tqLocaleParams'
+
+/** `const { tqLocaleParams } = useGlobalContext()` */
+const buildLocaleParamsHook = (): types.VariableDeclaration =>
+  types.variableDeclaration('const', [
+    types.variableDeclarator(
+      types.objectPattern([
+        types.objectProperty(
+          types.identifier(LOCALE_PARAMS),
+          types.identifier(LOCALE_PARAMS),
+          false,
+          true
+        ),
+      ]),
+      types.callExpression(types.identifier('useGlobalContext'), [])
+    ),
+  ])
+
+const localeParamsAlreadyInBody = (body: types.Statement[]): boolean =>
+  body.some(
+    (statement) =>
+      statement.type === 'VariableDeclaration' &&
+      statement.declarations.some(
+        (declaration) =>
+          declaration.id.type === 'ObjectPattern' &&
+          declaration.id.properties.some(
+            (property) =>
+              property.type === 'ObjectProperty' &&
+              property.value.type === 'Identifier' &&
+              property.value.name === LOCALE_PARAMS
+          )
+      )
+  )
+
+/**
+ * Where a language switcher's link goes: the page's own address in that
+ * language when the page names one (a details page addressed by a translated
+ * slug: `/es/blog/hola-mundo` from `/blog/hello-world`), else the same path
+ * under the other language.
+ *
+ * `tqLocaleParams?.[X?.short]
+ *    ? { pathname: router.pathname, query: { ...router.query, ...tqLocaleParams[X?.short] } }
+ *    : router.asPath`
+ */
+const buildSwitcherHref = (localeExpr: types.Expression): types.Expression => {
+  const router = (name: string) =>
+    types.memberExpression(types.identifier('router'), types.identifier(name))
+  return types.conditionalExpression(
+    types.optionalMemberExpression(
+      types.identifier(LOCALE_PARAMS),
+      types.cloneNode(localeExpr),
+      true,
+      true
+    ),
+    types.objectExpression([
+      types.objectProperty(types.identifier('pathname'), router('pathname')),
+      types.objectProperty(
+        types.identifier('query'),
+        types.objectExpression([
+          types.spreadElement(router('query')),
+          types.spreadElement(
+            types.memberExpression(
+              types.identifier(LOCALE_PARAMS),
+              types.cloneNode(localeExpr),
+              true
+            )
+          ),
+        ])
+      ),
+    ]),
+    router('asPath')
+  )
+}
+
+/**
  * Recursively traverses a JSX AST node to find <a href={X?.short}> elements
- * and transforms them to <Link href={router.asPath} locale={X?.short}><a>children</a></Link>
- * for proper Next.js locale switching.
+ * and transforms them to <Link href={...} locale={X?.short}><a>children</a></Link>
+ * for proper Next.js locale switching; the href is `buildSwitcherHref`.
  *
  * Returns true if any transformation was made.
  */
@@ -181,13 +260,11 @@ const transformLanguageSwitcherLinks = (node: types.Node): boolean => {
             node.closingElement.name = types.jsxIdentifier('Link')
           }
 
-          // Set Link attributes: href={router.asPath} locale={localeExpr}
+          // Set Link attributes: href={<the page in that language>} locale={localeExpr}
           opening.attributes = [
             types.jsxAttribute(
               types.jsxIdentifier('href'),
-              types.jsxExpressionContainer(
-                types.memberExpression(types.identifier('router'), types.identifier('asPath'))
-              )
+              types.jsxExpressionContainer(buildSwitcherHref(localeExpr))
             ),
             types.jsxAttribute(
               types.jsxIdentifier('locale'),
@@ -652,6 +729,9 @@ export const createNextInternationalizationPlugin: ComponentPluginFactory<{}> = 
 
           if (!useRouterAlreadyInBody(componentBody.body)) {
             reactHooks.push(buildRouterHook())
+          }
+          if (!localeParamsAlreadyInBody(componentBody.body)) {
+            reactHooks.push(buildLocaleParamsHook())
           }
         }
       }

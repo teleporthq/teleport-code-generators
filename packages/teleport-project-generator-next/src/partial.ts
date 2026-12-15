@@ -417,7 +417,7 @@ ${localeState.moduleSource}
 
 const GlobalContext = createContext(null)
 
-export const GlobalProvider = ({ initialLocales, children }) => {
+export const GlobalProvider = ({ initialLocales, tqLocaleParams, children }) => {
 ${localeState.hooksSource}
 
   const value = useMemo(() => {
@@ -426,9 +426,10 @@ ${localeState.hooksSource}
       locale,
       company,
       setLocales,
-      setLocale
+      setLocale,
+      tqLocaleParams: tqLocaleParams || null
     }
-  }, [localizedLocales, locale])
+  }, [localizedLocales, locale, tqLocaleParams])
 
   return (
     <GlobalContext.Provider value={value}>

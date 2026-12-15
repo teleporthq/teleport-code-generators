@@ -152,16 +152,22 @@ export const buildRefPathAccessCode = (
 /**
  * Wraps mapping function execution with error handling.
  * Returns code that defines and calls the mapping function with fallback.
+ *
+ * The author's text is compiled as a string, as a page's state mapping
+ * function is (`state-data-source-plugin.ts`): pasted into the provider as
+ * code, balanced braces in it could close the function and run the rest in
+ * the module, which Next also evaluates on the server.
  */
 export const buildMappingFunctionCode = (
   mappingFunction: string,
   inputVar: string,
   resultVar: string
 ): string => {
+  const body = JSON.stringify(`"use strict"; ${mappingFunction}; return mapData(items);`)
   return `      let ${resultVar} = ${inputVar}
       try {
-        ${mappingFunction}
-        ${resultVar} = mapData(${inputVar})
+        const __mapFn = Function('items', ${body})
+        ${resultVar} = __mapFn(${inputVar})
       } catch (__mapErr) {
         console.error('Mapping function error:', __mapErr)
       }`

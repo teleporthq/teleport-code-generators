@@ -9,6 +9,7 @@ import {
   UIDLDynamicReference,
   UIDLDataSourceItemNode,
   UIDLDataSourceListNode,
+  UIDLStyleSetDefinition,
 } from '@teleporthq/teleport-types'
 
 type NavlinkDifferentiatorValue = NonNullable<UIDLNavLinkNode['content']['differentiatorValue']>
@@ -132,9 +133,18 @@ const isPlainContainer = (node: UIDLElementNode): boolean => {
    that inserts a wrapper between a container and its items. */
 const parentIsFlexOrGridContainer = (
   parentNode: UIDLElementNode | undefined,
-  options: GeneratorOptions
+  options: LinkResolverOptions
 ): boolean =>
-  LayoutTopology.isFlexOrGridContainer(parentNode, options.projectStyleSet?.styleSetDefinitions)
+  LayoutTopology.isFlexOrGridContainer(
+    parentNode,
+    options.projectStyleSet?.styleSetDefinitions,
+    options.componentStyleSetDefinitions
+  )
+
+/** The generator options, with the style sets of the component whose links are being resolved. */
+export type LinkResolverOptions = GeneratorOptions & {
+  componentStyleSetDefinitions?: Record<string, UIDLStyleSetDefinition>
+}
 
 /* A box-less element cannot draw an outline, so a visitor tabbing through the
    page lands on the wrapper and sees nothing: the link is focused and no ring

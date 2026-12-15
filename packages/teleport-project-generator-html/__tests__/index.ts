@@ -54,22 +54,24 @@ describe('Image Resolution', () => {
     expect(mainCSS).toBeDefined()
     expect(indexFile?.content).toContain(`href="public/playground_assets/kitten.png"`)
     expect(indexFile?.content).toContain(`src="public/playground_assets/kitten.png"`)
-    expect(mainCSS?.content).toContain(`.comp-with-image-prop-comp-with-image-bg-in-css {
+    expect(mainCSS?.content)
+      .toContain(`.comp-with-image-prop-comp-with-image-bg-in-css.comp-with-image-prop-comp-with-image-bg-in-css {
   width: 100%;
   height: 200px;
   background-image: url("public/playground_assets/kitten.png");
 }`)
     expect(mainCSS?.content).toContain(`@media(max-width: 991px) {
-  .comp-with-image-prop-div {
+  .comp-with-image-prop-div.comp-with-image-prop-div {
     width: 100%;
     height: 200px;
     background-image: url("public/playground_assets/kitten.png");
   }
 }`)
-    expect(mainCSS?.content).toContain(`.comp-with-image-propbg-image-c {
+    expect(mainCSS?.content)
+      .toContain(`.comp-with-image-propbg-image-c.comp-with-image-propbg-image-c {
   background-image: url("public/playground_assets/kitten.png");
 }`)
-    expect(mainCSS?.content).toContain(`.home-div {
+    expect(mainCSS?.content).toContain(`.home-div.home-div {
   width: 100%;
   height: 200px;
   background-image: url("public/playground_assets/kitten.png");

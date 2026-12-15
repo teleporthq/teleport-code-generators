@@ -1,3 +1,4 @@
+import { parseFragment } from 'parse5'
 import { buildForumMarkdownSource } from '../src/forum/markdown-source'
 
 interface ForumMarkdown {
@@ -112,6 +113,89 @@ describe('forum markdown renderer', () => {
         (html.match(/ (href|src|alt|rel|target|class|loading)="/g) || []).length * 2
       )
     }
+  })
+
+  it('no pass can open an attribute in the HTML an earlier pass wrote', () => {
+    const allowed: Record<string, string[]> = {
+      p: [],
+      br: [],
+      strong: [],
+      em: ['class'],
+      s: [],
+      code: ['class'],
+      pre: [],
+      a: ['href', 'rel', 'target'],
+      img: ['src', 'alt', 'loading'],
+      h2: [],
+      h3: [],
+      hr: [],
+      ul: [],
+      ol: [],
+      li: [],
+      blockquote: [],
+    }
+    const corpus = [
+      // An address inside the alt text used to be linked there, closing the alt quote.
+      "![ https://a/onerror=location='javascript:alert%28document.domain%29'+](https://x.invalid/a.png)",
+      // A link written inside the alt text.
+      "![a [b](https://x.invalid/y.png) c](https://e/onerror=location='javascript:alert%28document.domain%29'//)",
+      // A handle or an emphasis mark inside an address.
+      '[x](https://a.example/-@onerror/x)',
+      '![-@abc onerror=alert(1)](https://a.example/p.png)',
+      '[x](https://a.example/_a_/*b*/~~c~~/**d**)',
+      'https://a.example/-@onerror_x',
+      // An image right after a bare address.
+      'https://x.example/![a" onerror="alert(1)](https://y.example/p.png)',
+      // Quotes in alt and href.
+      '![a"b\'c](https://a.example/p.png)',
+      "[x](https://a.example/\"onmouseover='alert(1)')",
+      "[x](https://a.example/'onmouseover=alert(1))",
+      // A NUL typed by the member cannot reach a placeholder.
+      '`x` ![\u00000\u0000](https://a.example/p.png) [\u00001\u0000](https://b.example)',
+    ]
+    const walk = (node: {
+      nodeName: string
+      attrs?: Array<{ name: string; value: string }>
+      childNodes?: unknown[]
+    }) => {
+      if (node.attrs) {
+        expect(Object.keys(allowed)).toContain(node.nodeName)
+        for (const attr of node.attrs) {
+          expect(allowed[node.nodeName]).toContain(attr.name)
+          if (attr.name === 'href' || attr.name === 'src') {
+            // Quotes may be in an address, as entities inside its own quoted attribute.
+            expect(attr.value).toMatch(/^https?:\/\/\S+$/)
+          }
+          expect(attr.value).not.toMatch(/[<>]/)
+        }
+      }
+      for (const child of (node.childNodes || []) as Array<typeof node>) {
+        walk(child)
+      }
+    }
+    for (const sample of corpus) {
+      const html = renderForumMarkdown(sample)
+      expect(html).not.toContain('\u0000')
+      walk(parseFragment(html) as unknown as Parameters<typeof walk>[0])
+    }
+    expect(renderForumMarkdown('![a"b\'c](https://a.example/p.png)')).toBe(
+      '<p><img src="https://a.example/p.png" alt="a&quot;b&#39;c" loading="lazy" /></p>'
+    )
+    expect(renderForumMarkdown('![see `x`](https://a.example/p.png)')).toBe(
+      '<p><img src="https://a.example/p.png" alt="see x" loading="lazy" /></p>'
+    )
+  })
+
+  it('keeps linked images, marks inside links and addresses whole', () => {
+    expect(renderForumMarkdown('[![logo](https://a.example/l.png)](https://b.example)')).toBe(
+      '<p><a href="https://b.example" rel="nofollow ugc noopener" target="_blank"><img src="https://a.example/l.png" alt="logo" loading="lazy" /></a></p>'
+    )
+    expect(renderForumMarkdown('[**big** news](https://b.example)')).toBe(
+      '<p><a href="https://b.example" rel="nofollow ugc noopener" target="_blank"><strong>big</strong> news</a></p>'
+    )
+    expect(renderForumMarkdown('see https://a.example/_x_/@abc')).toBe(
+      '<p>see <a href="https://a.example/_x_/@abc" rel="nofollow ugc noopener" target="_blank">https://a.example/_x_/@abc</a></p>'
+    )
   })
 
   it('emphasises a handle without linking it and keeps e-mail addresses whole', () => {

@@ -1,9 +1,10 @@
 import { FileType, ProjectPlugin, ProjectPluginStructure } from '@teleporthq/teleport-types'
-import { TRACKER_SOURCE } from './tracker-source'
+import { buildTrackerSource } from './tracker-source'
 import { buildTrackerComponentSource } from './tracker-component'
 import { buildExperimentHeadSnippet, collectExperimentIds } from './experiments'
 import { injectSiblingIntoApp } from '../app-sibling-injection'
-import { loadsGoogleTag } from './google-consent-mode'
+import { hasCookieBannerAccept, loadsGoogleTag } from './google-consent-mode'
+import { buildAdPixelsSource, sanitizeAdTracking } from './ad-pixels-source'
 
 const ENV_URL_KEY = 'NEXT_PUBLIC_TELEPORT_ANALYTICS_URL'
 const ENV_PUBLIC_KEY = 'NEXT_PUBLIC_TELEPORT_ANALYTICS_KEY'
@@ -49,7 +50,13 @@ export class NextAnalyticsProjectPlugin implements ProjectPlugin {
     const { uidl, files } = structure
 
     const teleportAnalyticsEnabled = !!uidl.analytics?.enabled
-    if (!teleportAnalyticsEnabled && !loadsGoogleTag(uidl)) {
+    // The owner's ad pixels ride on the same component and are fed by the same
+    // tracker. Every id is checked again here; none left = no pixels. Consent
+    // is the generator's call: the site has a cookie banner Accept or not.
+    const adPixels = uidl.adTracking
+      ? sanitizeAdTracking({ ...uidl.adTracking, requiresConsent: hasCookieBannerAccept(uidl) })
+      : null
+    if (!teleportAnalyticsEnabled && !loadsGoogleTag(uidl) && !adPixels) {
       return structure
     }
 
@@ -59,7 +66,7 @@ export class NextAnalyticsProjectPlugin implements ProjectPlugin {
         {
           name: 'teleport-analytics',
           fileType: FileType.JS,
-          content: TRACKER_SOURCE,
+          content: buildTrackerSource(!!adPixels),
         },
       ],
     })
@@ -70,10 +77,23 @@ export class NextAnalyticsProjectPlugin implements ProjectPlugin {
         {
           name: 'AnalyticsTracker',
           fileType: FileType.JS,
-          content: buildTrackerComponentSource(uidl.analytics?.disabledPaths),
+          content: buildTrackerComponentSource(uidl.analytics?.disabledPaths, !!adPixels),
         },
       ],
     })
+
+    if (adPixels) {
+      files.set('teleport-ad-pixels-lib', {
+        path: ['lib'],
+        files: [
+          {
+            name: 'teleport-ad-pixels',
+            fileType: FileType.JS,
+            content: buildAdPixelsSource(adPixels),
+          },
+        ],
+      })
+    }
 
     if (teleportAnalyticsEnabled) {
       this.addEnvVariables(uidl)

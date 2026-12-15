@@ -31,14 +31,19 @@ module.exports = function createCoingateDriver(core) {
 
   // The order's callback token: an HMAC only this store can compute, so a
   // forged callback cannot even make the store ask CoinGate about an order.
-  // It is keyed on NEXTAUTH_SECRET (else the API token), so rotating that
-  // secret would end the callbacks of every invoice still open: a callback
-  // is also accepted with the token keyed on the API token, which is just as
-  // secret and outlives it.
+  // It is keyed on NEXTAUTH_SECRET (else the API token). The deploy step
+  // rotates that secret, which would end the callbacks of every invoice
+  // still open: a callback is also accepted with the token keyed on the
+  // secret it replaced (NEXTAUTH_SECRET_PREVIOUS), and on the API token.
+  // The first key is the one new orders are issued with.
   function callbackTokens(orderId) {
     var payload = 'coingate-callback:' + String(orderId);
     var tokens = [];
-    [process.env.NEXTAUTH_SECRET, apiToken()].forEach(function (key) {
+    var previous = process.env.NEXTAUTH_SECRET_PREVIOUS || '';
+    if (previous.indexOf('teleporthq.secrets.') === 0) {
+      previous = '';
+    }
+    [process.env.NEXTAUTH_SECRET, previous, apiToken()].forEach(function (key) {
       var token = key ? core.hmac('sha256', key, payload, 'hex').slice(0, 40) : '';
       if (token && tokens.indexOf(token) === -1) {
         tokens.push(token);

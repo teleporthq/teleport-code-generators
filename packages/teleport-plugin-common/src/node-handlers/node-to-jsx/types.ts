@@ -1,4 +1,5 @@
 import * as types from '@babel/types'
+import type { BoundHtmlTrust } from '@teleporthq/teleport-shared'
 
 import {
   UIDLPropDefinition,
@@ -111,6 +112,14 @@ export interface JSXGenerationOptions {
    * without plumbing `params` through every call site.
    */
   detailsPageExposeAsName?: string
+  /**
+   * Where the bound values in scope come from, traced over the whole project
+   * (`BoundHtmlTrust` in teleport-shared): bound HTML the site's team wrote is
+   * injected as written, any other through the sanitizer. Each data provider
+   * or repeater narrows it for its children. Without it (a component generated
+   * outside a project) every bound HTML value is sanitized.
+   */
+  boundHtml?: BoundHtmlTrust.BoundHtmlScope
 }
 
 export type NodeToJSX<NodeType, ReturnType> = (

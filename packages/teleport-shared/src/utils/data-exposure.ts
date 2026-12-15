@@ -221,12 +221,12 @@ const bindingFields = (...values: unknown[]): string[] => {
  * dependencies (`product-card` becomes `ProductCard`). The exposure is read
  * from a project in either state.
  */
-interface ComponentNames {
+export interface ComponentNames {
   keys: Set<string>
   keyByClassName: Map<string, string>
 }
 
-const componentNamesOf = (uidl: ProjectUIDL): ComponentNames => {
+export const componentNamesOf = (uidl: ProjectUIDL): ComponentNames => {
   const components = (uidl.components || {}) as Record<string, unknown>
   const keyByClassName = new Map<string, string>()
   Object.keys(components).forEach((key) => {
@@ -246,7 +246,7 @@ const componentNamesOf = (uidl: ProjectUIDL): ComponentNames => {
  * null. A dependency that carries its import path was resolved, so the element
  * names the class first; one that does not names the key first.
  */
-const renderedComponentOf = (node: AnyRecord, names: ComponentNames): string | null => {
+export const renderedComponentOf = (node: AnyRecord, names: ComponentNames): string | null => {
   const content = isRecord(node.content) ? node.content : null
   if (
     node.type !== 'element' ||

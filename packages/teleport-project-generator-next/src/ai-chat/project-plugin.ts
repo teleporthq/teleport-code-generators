@@ -348,6 +348,11 @@ export class NextAIChatProjectPlugin implements ProjectPlugin {
     if (!uidl.globals.env.NEXTAUTH_SECRET) {
       uidl.globals.env.NEXTAUTH_SECRET = randomSecretHex()
     }
+    // Declared empty beside it: the deploy worker rotates the app secret only
+    // for a build that declares this line, and writes the replaced one here.
+    if (typeof uidl.globals.env.NEXTAUTH_SECRET_PREVIOUS !== 'string') {
+      uidl.globals.env.NEXTAUTH_SECRET_PREVIOUS = ''
+    }
 
     if (chat.aiProvider?.secretKeyReference) {
       const key = chat.aiProvider.secretKeyReference

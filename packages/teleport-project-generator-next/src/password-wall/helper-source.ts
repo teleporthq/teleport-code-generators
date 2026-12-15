@@ -28,9 +28,11 @@ export function wallConfigured() {
   return !!(wallConfig.secret && wallConfig.projectId && wallConfig.apiUrl);
 }
 
-// Paths that stay open: the site's hashed scripts and styles (no content in
-// them) and its API routes (payment webhooks, cron runs, the site's own server
-// calls, and the route that serves the password page and signs in).
+// Paths that stay open: the build's hashed scripts and styles (every page
+// loads them; the text written into the pages is in them, so the wall does not
+// keep that text private) and the API routes (payment webhooks, cron runs, the
+// site's own server calls, and the route that serves the password page and
+// signs in).
 export function isOpenPath(pathname) {
   return (
     pathname.indexOf('/_next/static/') === 0 ||
