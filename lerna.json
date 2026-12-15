@@ -1,6 +1,6 @@
 {
   "packages": ["packages/*"],
-  "version": "0.45.28",
+  "version": "0.45.29",
   "useWorkspaces": true,
   "npmClient": "yarn",
   "command": {
