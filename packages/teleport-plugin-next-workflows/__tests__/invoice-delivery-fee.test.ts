@@ -80,11 +80,16 @@ describe('/api/invoices/generate — delivery fee', () => {
     expect(route).toContain('shippingAmount = 0;')
   })
 
-  it('adds the fee to the total but leaves subtotal and tax to the goods', () => {
-    // The storefront never taxes the delivery price (`computeShippingMeta`
-    // uses the configured value verbatim), so taxing it here would make the
-    // invoice total disagree with `teleport_orders.total_amount`.
-    expect(route).toContain('var total = goodsTotal + shippingAmount;')
+  it('adds the fee to the total, net of the tax an order recorded inside it', () => {
+    // An order placed before delivery could be taxed was charged the fee
+    // verbatim, so taxing it here would make the invoice total disagree with
+    // `teleport_orders.total_amount`. An order that recorded a delivery tax
+    // prints the fee net and its tax in the Tax row (executed in
+    // invoice-tax-after-discount.test.ts).
+    expect(route).toContain('var total = invoiceTax.total;')
+    expect(route).toContain(
+      "var shippingNetUnits = input.mode === 'checkout' ? shippingUnits : shippingUnits - shippingTaxUnits;"
+    )
     expect(route).toContain('subtotal: Math.round(subtotal * 100) / 100,')
     expect(route).toContain('shippingAmount: Math.round(shippingAmount * 100) / 100,')
   })

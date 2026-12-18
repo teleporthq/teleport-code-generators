@@ -12,6 +12,7 @@ import * as LayoutTopology from './utils/layout-topology'
 import * as HtmlContentModel from './utils/html-content-model'
 import * as StyleDeclarations from './utils/style-declarations'
 import * as StorefrontTax from './utils/storefront-tax'
+import * as StoreTax from './utils/store-tax'
 import * as ProductDiscounts from './utils/product-discounts'
 import * as ProductRatings from './utils/product-ratings'
 import * as RegionalPricing from './utils/regional-pricing'
@@ -62,6 +63,7 @@ export {
   HtmlContentModel,
   StyleDeclarations,
   StorefrontTax,
+  StoreTax,
   ProductDiscounts,
   ProductRatings,
   RegionalPricing,

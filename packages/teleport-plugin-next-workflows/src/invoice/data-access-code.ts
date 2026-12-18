@@ -870,6 +870,11 @@ function mapInvoiceToRecord(data) {
     tax_rate: data.taxRate || 0,
     tax_amount: data.taxAmount || 0,
     discount_amount: data.discountAmount || 0,
+    // The goods net after the discounts (subtotal − discount_amount), the row
+    // the invoice prints between them and the tax.
+    subtotal_after_discount: data.subtotalAfterDiscount != null
+      ? data.subtotalAfterDiscount
+      : (data.subtotal || 0) - (data.discountAmount || 0),
     shipping_amount: data.shippingAmount || 0,
     total: data.total || 0,
     // The gift-card tender and what was left to pay after it (the whole total
@@ -906,7 +911,7 @@ function mapInvoiceToRecord(data) {
 // store that only republished still has the old table — and an invoice that
 // fails to insert is an order the buyer is never billed for. So the write
 // retries without the column the database rejected, and says what to re-run.
-var OPTIONAL_INVOICE_COLUMNS = ['shipping_amount', 'gift_card_amount', 'amount_due', 'refunded_amount'];
+var OPTIONAL_INVOICE_COLUMNS = ['shipping_amount', 'gift_card_amount', 'amount_due', 'refunded_amount', 'subtotal_after_discount'];
 
 function missingOptionalInvoiceColumn(err, record) {
   var message = String((err && err.message) || '');

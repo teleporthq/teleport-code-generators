@@ -367,6 +367,13 @@ function buildInvoiceDataScope(invoiceData) {
     amountDueNumber = Math.max(0, totalNumber - giftCardAmountNumber);
   }
   if (isSettledInvoice(invoiceData.status)) amountDueNumber = 0;
+  // The goods net after the discounts, printed between the discount and the
+  // tax: \`subtotal\` − \`discountAmount\` for an invoice assembled before the
+  // figure was.
+  var subtotalAfterDiscountNumber = Number(invoiceData.subtotalAfterDiscount);
+  if (invoiceData.subtotalAfterDiscount == null || !isFinite(subtotalAfterDiscountNumber)) {
+    subtotalAfterDiscountNumber = Math.max(0, (Number(invoiceData.subtotal) || 0) - discountAmountNumber);
+  }
 
   // A paid invoice asks for nothing: where the due date would print, it says
   // when it was paid. The order keeps no payment method finer than its
@@ -393,6 +400,8 @@ function buildInvoiceDataScope(invoiceData) {
     hasDiscount: discountAmountNumber > 0 ? 'true' : 'false',
     hasVoucherDiscount: voucherDiscountNumber > 0 ? 'true' : 'false',
     hasAutomaticDiscount: automaticDiscountNumber > 0 ? 'true' : 'false',
+    subtotalAfterDiscount: formatCurrencyValue(subtotalAfterDiscountNumber, sym),
+    hasSubtotalAfterDiscount: discountAmountNumber > 0 ? 'true' : 'false',
     shippingAmount: formatCurrencyValue(shippingAmountNumber, sym),
     hasShipping: shippingAmountNumber > 0 ? 'true' : 'false',
     hasTax: Number(invoiceData.taxAmount) > 0 ? 'true' : 'false',
@@ -466,9 +475,14 @@ function buildInvoiceDataScope(invoiceData) {
     // price at the configured rate (rather than dividing line VAT by qty,
     // which yields odd values when qty is 0 or missing).
     var unitVat = computeLineVatAmountValue(unitStored, lineRate, lineIncluded);
-    var lineVat = computeLineVatAmountValue(lineStored, lineRate, lineIncluded);
+    var lineVatBeforeDiscount = computeLineVatAmountValue(lineStored, lineRate, lineIncluded);
     var unitGross = unitNet + unitVat;
-    var lineGross = lineNet + lineVat;
+    var lineGross = lineNet + lineVatBeforeDiscount;
+    // The VAT column is the line's tax after its share of the discounts, as
+    // the assembly worked it out, so the column adds up to the Tax row. A line
+    // the assembly did not tax (an older caller's) is taxed at its price.
+    var assembledLineVat = it.taxAmount == null || it.taxAmount === '' ? NaN : Number(it.taxAmount);
+    var lineVat = isFinite(assembledLineVat) ? assembledLineVat : lineVatBeforeDiscount;
 
     // Append the purchased variant to the item name so it appears on the PDF
     // (e.g. "Cotton Tee — Red / XL"). Empty for flat products. A line bought
@@ -1122,6 +1136,9 @@ function buildFallbackInvoiceHtml(scope) {
       totalsRows += '<div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span>Automatic discount</span><span>\\u2212' + escapeHtml(inv.automaticDiscountAmount) + '</span></div>';
     }
   }
+  if (inv.hasSubtotalAfterDiscount === 'true') {
+    totalsRows += '<div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span>Subtotal after discounts</span><span>' + escapeHtml(inv.subtotalAfterDiscount) + '</span></div>';
+  }
   if (inv.hasTax === 'true') {
     totalsRows += '<div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span>VAT</span><span>' + escapeHtml(inv.taxAmount) + '</span></div>';
   }
@@ -1178,15 +1195,17 @@ function resolveTextSpans(spans, scope) {
 
 // The summary lines the email leaves out. An amount whose line means nothing at
 // zero: "Delivery $0.00" on a pickup order, "Discount −$0.00" without a
-// voucher, "Tax $0.00" in an untaxed store. And what a paid invoice no longer
-// asks for: its due date and the amount due. As on the PDF, the amount due is
-// printed only beside a gift card; without one it is the total again.
+// voucher, "Tax $0.00" in an untaxed store. The subtotal after discounts,
+// without a discount: it is the subtotal again. And what a paid invoice no
+// longer asks for: its due date and the amount due. As on the PDF, the amount
+// due is printed only beside a gift card; without one it is the total again.
 var OPTIONAL_AMOUNT_TOKENS = ['shippingAmount', 'discountAmount', 'taxAmount', 'giftCardAmount'];
 
 function omittedLineTokens(inv) {
   var tokens = OPTIONAL_AMOUNT_TOKENS.filter(function (key) {
     return !(Number(inv[key] || 0) > 0);
   });
+  if (!(Number(inv.discountAmount || 0) > 0)) tokens.push('subtotalAfterDiscount');
   var paid = isSettledInvoice(inv.status);
   if (paid) tokens.push('dueDate');
   if (paid || !(Number(inv.giftCardAmount || 0) > 0)) tokens.push('amountDue');
@@ -1238,6 +1257,12 @@ function replacePlaceholders(template, data) {
       dueDate: formatDateValue(inv.dueDate),
       totalAmount: formatCurrencyValue(inv.total, sym),
       subtotal: formatCurrencyValue(inv.subtotal, sym),
+      subtotalAfterDiscount: formatCurrencyValue(
+        inv.subtotalAfterDiscount != null
+          ? inv.subtotalAfterDiscount
+          : Math.max(0, (Number(inv.subtotal) || 0) - (Number(inv.discountAmount) || 0)),
+        sym
+      ),
       taxAmount: formatCurrencyValue(inv.taxAmount, sym),
       shippingAmount: formatCurrencyValue(inv.shippingAmount, sym),
       discountAmount: formatCurrencyValue(inv.discountAmount, sym),
@@ -1268,6 +1293,7 @@ function buildDataContext(invoiceData) {
       issueDate: invoiceData.issueDate || '',
       dueDate: invoiceData.dueDate || '',
       subtotal: invoiceData.subtotal || 0,
+      subtotalAfterDiscount: invoiceData.subtotalAfterDiscount != null ? invoiceData.subtotalAfterDiscount : null,
       taxAmount: invoiceData.taxAmount || 0,
       shippingAmount: invoiceData.shippingAmount || 0,
       discountAmount: invoiceData.discountAmount || 0,

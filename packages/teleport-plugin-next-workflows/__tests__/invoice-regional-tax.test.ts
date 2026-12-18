@@ -2,6 +2,9 @@
 import { generateInvoiceAssemblyCode } from '../src/invoice/invoice-assembly-code'
 import { REGIONAL_INVOICE_TAX_CODE } from '../src/invoice/regional-invoice-tax-code'
 import type { UIDLInvoiceSettings } from '@teleporthq/teleport-types'
+import { evaluateEmittedModule } from './_helpers/load-invoice-route'
+
+type Row = Record<string, unknown>
 
 /**
  * The invoice of an order priced by region (shipping zones + tax
@@ -101,6 +104,77 @@ describe('invoice — regional tax breakdown', () => {
     expect(cents(french.total)).toBe(31.99)
     expect(cents(french.taxAmount)).toBe(5.33)
     expect(french.itemTax).toEqual([{ rate: 20, included: true, amount: 4.33 }])
+  })
+})
+
+describe('invoice assembly — an order priced by region', () => {
+  // A regional order placed before checkout recorded its tax mode keeps the
+  // arithmetic it was always invoiced with; it only gains the net Subtotal
+  // before discounts and the Subtotal after discounts row.
+  const assembly = evaluateEmittedModule<{
+    assembleInvoiceData: (body: Row, order: Row, items: Row[]) => Row
+  }>(
+    generateInvoiceAssemblyCode({
+      defaultTaxRate: 20,
+      taxIncludedInPrice: false,
+      template: { document: null },
+    } as unknown as UIDLInvoiceSettings),
+    ((id: string) => {
+      if (id.indexOf('data-access') !== -1) return {}
+      if (id.indexOf('pdf-generator') !== -1) return { COMPANY_DETAILS: {} }
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      return require(id)
+    }) as unknown as NodeRequire
+  )
+  const ROWS = [
+    { product_id: 'p1', product_name: 'Food', quantity: 2, unit_price: 10, total_price: 20 },
+    {
+      product_id: 'p2',
+      variant_id: 'v2',
+      product_name: 'Tool',
+      quantity: 1,
+      unit_price: 25.99,
+      total_price: 25.99,
+    },
+  ]
+  const invoiceOf = (discount: number) =>
+    assembly.assembleInvoiceData(
+      { orderId: 'o-de' },
+      {
+        id: 'o-de',
+        currency: 'EUR',
+        tax_breakdown: JSON.stringify(GERMAN_ORDER),
+        shipping_amount: 7.14,
+        discount_amount: discount,
+      },
+      ROWS
+    )
+
+  it('is unchanged without a discount, its new row equal to the subtotal', () => {
+    const invoice = invoiceOf(0)
+    expect(invoice).toMatchObject({
+      subtotal: 45.99,
+      taxAmount: 7.48,
+      shippingAmount: 6,
+      total: 59.47,
+      discountAmount: 0,
+      subtotalAfterDiscount: 45.99,
+      hasSubtotalAfterDiscount: false,
+    })
+    expect((invoice.items as Row[]).map((item) => item.taxAmount)).toEqual([1.4, 4.94])
+  })
+
+  it('keeps tax, delivery and total, and prints the subtotal before the discount', () => {
+    const before = api.resolve(GERMAN_ORDER, GERMAN_ITEMS, 10.466, 7.14)
+    const invoice = invoiceOf(10.466)
+    expect(invoice.taxAmount).toBe(cents(before.taxAmount))
+    expect(invoice.shippingAmount).toBe(cents(before.shippingNet))
+    expect(invoice.total).toBe(cents(before.total))
+    // The figure printed as Subtotal until now is the new row.
+    expect(invoice.subtotalAfterDiscount).toBe(cents(before.subtotal))
+    expect(invoice.subtotal).toBe(45.99)
+    expect(invoice.discountAmount).toBe(cents(45.99 - cents(before.subtotal)))
+    expect(invoice.hasSubtotalAfterDiscount).toBe(true)
   })
 })
 

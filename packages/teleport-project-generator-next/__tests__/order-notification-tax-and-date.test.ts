@@ -223,6 +223,227 @@ describe('order-notification route — storefront tax', () => {
     const source = generateOrderNotificationApiRoute(ecommerceSettings(), null, null)
     expect(source).toContain('var STOREFRONT_TAX_RATE = 0;')
   })
+
+  describe('a store that adds its tax at checkout', () => {
+    const source = generateOrderNotificationApiRoute(
+      ecommerceSettings(),
+      null,
+      null,
+      invoiceSettings({ defaultTaxRate: 19, taxAddedAtCheckout: true })
+    )
+    const grossOrderItems = grabHelper<
+      (items: unknown[], breakdown?: unknown, shownNet?: boolean) => Array<Record<string, unknown>>
+    >(source, 'grossOrderItems')
+
+    it('keeps the store rate for a line placed before, when prices showed their tax', () => {
+      // The rate shown on screen is 0 in this mode; an older line was charged 19%.
+      expect(source).toContain('var STOREFRONT_TAX_RATE = 19;')
+      const [row] = grossOrderItems([{ quantity: 1, unitPrice: 10, unit_price: '10.00' }])
+      expect(row.unit_price).toBe('11.90')
+    })
+
+    it('shows the lines of an order placed at checkout at the price it charged, before tax', () => {
+      const [unrecorded, recorded] = grossOrderItems(
+        [
+          { quantity: 2, unitPrice: 10, totalPrice: 20, unit_price: '10.00' },
+          { quantity: 1, unitPrice: 10, unit_price: '10.00', unit_price_paid: '10.00' },
+        ],
+        null,
+        true
+      )
+      expect(unrecorded.unit_price).toBe('10.00')
+      expect(unrecorded.line_total).toBe('20.00')
+      expect(recorded.unit_price).toBe('10.00')
+    })
+  })
+})
+
+describe('order-notification route — summary merge tokens', () => {
+  type Tokens = Record<string, string>
+  const tokensOf = (settings: Partial<UIDLInvoiceSettings>) =>
+    grabHelper<
+      (
+        record: Record<string, unknown> | null,
+        items: Array<Record<string, unknown>>,
+        breakdown?: unknown,
+        shownNet?: boolean
+      ) => Tokens
+    >(
+      generateOrderNotificationApiRoute(ecommerceSettings(), null, null, invoiceSettings(settings)),
+      'orderMoneyTokens'
+    )
+  // One $10 product shown at 12.00 on a store adding 20%, as grossOrderItems
+  // hands it on.
+  const SHOWN_LINE = {
+    product_id: 'p1',
+    quantity: 1,
+    unitPrice: 12,
+    totalPrice: 12,
+    line_total: '12.00',
+  }
+
+  it('fills {{subtotal}}, {{discountAmount}}, {{taxAmount}} and {{shippingAmount}} on every email', () => {
+    const source = generateOrderNotificationApiRoute(
+      ecommerceSettings(),
+      'teleport',
+      { connectionString: 'postgres://x' },
+      invoiceSettings({ defaultTaxRate: 20 })
+    )
+    expect(source).toContain('subtotal: money.subtotal,')
+    expect(source).toContain('discountAmount: money.discountAmount,')
+    expect(source).toContain('taxAmount: money.taxAmount,')
+    expect(source).toContain('shippingAmount: money.shippingAmount,')
+    // The order's figures are read whole, so a store without the newer columns still answers.
+    expect(source).toContain(
+      'SELECT to_jsonb(o) AS record FROM teleport_orders o WHERE o.id::text = $1'
+    )
+  })
+
+  it('reads the tax a checkout order recorded, after discounts', () => {
+    const tokens = tokensOf({ defaultTaxRate: 20, taxAddedAtCheckout: true })(
+      {
+        tax_mode: 'checkout',
+        discount_amount: '5.00',
+        tax_amount: '2.00',
+        tax_total: '2.00',
+        shipping_amount: '5.00',
+        shipping_tax_amount: '1.00',
+        total_amount: '12.00',
+      },
+      [{ quantity: 1, unitPrice: 10, totalPrice: 10, line_total: '10.00' }],
+      null,
+      true
+    )
+    expect(tokens).toEqual({
+      subtotal: '10.00',
+      discountAmount: '5.00',
+      taxAmount: '2.00',
+      shippingAmount: '5.00',
+    })
+  })
+
+  it('works the tax of an older order out after its discount, never from the stored pre-discount figure', () => {
+    const orderMoneyTokens = tokensOf({ defaultTaxRate: 20 })
+    // A 100% voucher: the old checkout stored 2.00 tax on a 0.00 order.
+    expect(
+      orderMoneyTokens({ discount_amount: '12', tax_amount: '2', total_amount: '0' }, [SHOWN_LINE])
+    ).toEqual({
+      subtotal: '12.00',
+      discountAmount: '12.00',
+      taxAmount: '0.00',
+      shippingAmount: '0.00',
+    })
+    // A $5 voucher: 7.00 charged, 1.17 of it tax.
+    expect(
+      orderMoneyTokens({ discount_amount: '5', tax_amount: '2', total_amount: '7' }, [SHOWN_LINE])
+        .taxAmount
+    ).toBe('1.17')
+  })
+
+  it('takes the tax inside an included price at the store rate', () => {
+    const tokens = tokensOf({ defaultTaxRate: 20, taxIncludedInPrice: true })(
+      { discount_amount: '6', tax_amount: '0', total_amount: '6' },
+      [{ product_id: 'p1', quantity: 1, unitPrice: 12, totalPrice: 12 }]
+    )
+    expect(tokens.taxAmount).toBe('1.00')
+    expect(tokens.subtotal).toBe('12.00')
+  })
+
+  it('sends them, read from the order record the route loads', async () => {
+    const source = generateOrderNotificationApiRoute(
+      {
+        orderNotifications: true,
+        orderNotificationConfig: {
+          provider: 'resend',
+          notificationEmails: ['owner@example.com'],
+          subject: 'New order',
+          body: '{{subtotal}}|{{discountAmount}}|{{taxAmount}}|{{shippingAmount}}|{{totalAmount}}',
+        },
+      } as unknown as UIDLEcommerceSettings,
+      'teleport',
+      { connectionString: 'postgres://x' },
+      invoiceSettings({ defaultTaxRate: 20, taxAddedAtCheckout: true })
+    )
+    const LINE = {
+      product_id: 'p1',
+      product_name: 'Mug',
+      quantity: 1,
+      unit_price: '10.00',
+      total_price: '10.00',
+      unit_price_paid: '10.00',
+      total_price_paid: '10.00',
+      tax_rate: '20',
+      tax_included: 'false',
+    }
+    const RECORD = {
+      id: 'order-1',
+      tax_mode: 'checkout',
+      discount_amount: '5.00',
+      tax_amount: '1.00',
+      tax_total: '1.00',
+      shipping_amount: '0.00',
+      total_amount: '6.00',
+    }
+    class FakePool {
+      public async query(sql: string) {
+        return {
+          rows:
+            sql.indexOf('AS record FROM teleport_orders') !== -1 ? [{ record: RECORD }] : [LINE],
+        }
+      }
+    }
+    const sent: string[] = []
+    const sender = {
+      renderTemplate: (template: string, data: Record<string, unknown>) =>
+        template.replace(/\{\{(\w+)\}\}/g, (_match, key) => String(data[key] ?? '')),
+      expandListBlocks: (template: string) => template,
+      hasOwnItemList: () => true,
+      sendNotificationEmail: async (_to: string[], _subject: string, html: string) => {
+        sent.push(html)
+        return { sent: true }
+      },
+      settleSentEmailLog: async (): Promise<void> => undefined,
+    }
+    const fakeRequire = (name: string): unknown => {
+      if (name === '../../../utils/ecommerce/email-sender') return sender
+      if (name === '../../../utils/ecommerce/asset-urls') {
+        return { loadAssetUrlMapFromDb: async () => ({}), resolveMediaUrl: (v: string) => v || '' }
+      }
+      if (name === 'pg') return { Pool: FakePool }
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      return require(name)
+    }
+    const handler = new Function(
+      'require',
+      'process',
+      `'use strict'\n${source.replace(
+        'export default async function handler',
+        'async function handler'
+      )}\nreturn handler`
+    )(fakeRequire, { env: { NEXTAUTH_SECRET: 'app-secret' } })
+    const res: { status: () => unknown; json: () => unknown } = {
+      status: () => res,
+      json: () => res,
+    }
+    await handler(
+      {
+        method: 'POST',
+        headers: { 'x-internal-data-secret': 'app-secret' },
+        body: { orderId: 'order-1', totalAmount: 6 },
+      },
+      res
+    )
+    expect(sent).toEqual(['10.00|5.00|1.00|0.00|6.00'])
+  })
+
+  it('still fills the tokens without an order record', () => {
+    expect(tokensOf({})(null, [{ price: 10, quantity: 2 }])).toEqual({
+      subtotal: '20.00',
+      discountAmount: '0.00',
+      taxAmount: '0.00',
+      shippingAmount: '0.00',
+    })
+  })
 })
 
 describe('order-notification route — order date', () => {

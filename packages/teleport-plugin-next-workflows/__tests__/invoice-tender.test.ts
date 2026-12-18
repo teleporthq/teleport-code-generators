@@ -612,6 +612,50 @@ describe('invoice data-access — the tender columns', () => {
     expect(dataAccess.mapInvoiceToRecord({ total: 50 }).amount_due).toBe(50)
   })
 
+  it('writes the subtotal after discounts, the subtotal less the discount when not stated', () => {
+    const dataAccess = loadPostgresDataAccess(async () => ({ rows: [{}] }))
+    const stated = dataAccess.mapInvoiceToRecord({
+      subtotal: 10,
+      discountAmount: 4.17,
+      subtotalAfterDiscount: 5.83,
+      total: 7,
+    })
+    expect(stated.subtotal_after_discount).toBe(5.83)
+    expect(
+      dataAccess.mapInvoiceToRecord({ subtotal: 100, discountAmount: 25, total: 75 })
+        .subtotal_after_discount
+    ).toBe(75)
+  })
+
+  it('still inserts without the subtotal-after-discounts column on a table that lacks it', async () => {
+    const statements: string[] = []
+    const dataAccess = loadPostgresDataAccess(async (sql: string) => {
+      statements.push(sql)
+      if (sql.startsWith('INSERT') && sql.indexOf('"subtotal_after_discount"') !== -1) {
+        throw new Error(
+          'column "subtotal_after_discount" of relation "teleport_invoices" does not exist'
+        )
+      }
+      return { rows: sql.startsWith('INSERT') ? [{ id: 'inv-2' }] : [] }
+    })
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const reserved = await dataAccess.reserveInvoice(
+        { id: 'inv-2', subtotal: 10, discountAmount: 4.17, subtotalAfterDiscount: 5.83, total: 7 },
+        [],
+        'INV-'
+      )
+      expect(reserved).toEqual({ invoice: { id: 'inv-2' }, created: true })
+      const inserts = statements.filter((sql) => sql.startsWith('INSERT'))
+      expect(inserts).toHaveLength(2)
+      expect(inserts[1]).not.toContain('"subtotal_after_discount"')
+      expect(inserts[1]).toContain('"subtotal"')
+      expect(statements[statements.length - 1]).toBe('COMMIT')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('still inserts on a store whose table predates the columns', async () => {
     // The editor adds missing columns when activation runs; a store that only
     // republished has the old table, and its buyers must still get invoices.

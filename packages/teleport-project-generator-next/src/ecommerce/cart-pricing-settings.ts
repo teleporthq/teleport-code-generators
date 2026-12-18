@@ -1,5 +1,5 @@
 import { UIDLEcommerceSettings, UIDLInvoiceSettings } from '@teleporthq/teleport-types'
-import { StorefrontTax } from '@teleporthq/teleport-shared'
+import { StoreTax, StorefrontTax } from '@teleporthq/teleport-shared'
 import { resolveDiscountEngine } from './ecommerce-discount-engine-code'
 import { resolveGiftCards } from './ecommerce-gift-card-code'
 import {
@@ -29,7 +29,18 @@ export interface CartPricingSettings {
     freeDeliveryEnabled: boolean
     freeDeliveryThreshold: number
   }
-  taxConfig: { storefrontTaxRate: number }
+  /**
+   * The store's tax (Settings → Taxes): `storefrontTaxRate` is the rate a
+   * stored price is grossed up by for display (0 unless the mode is `shown`),
+   * `rate` the store rate itself, `mode` how prices show tax and `delivery`
+   * whether the delivery fee is taxed.
+   */
+  taxConfig: {
+    storefrontTaxRate: number
+    rate: number
+    mode: StoreTax.StoreTaxMode
+    delivery: boolean
+  }
   vouchersEnabled: boolean
   subscriptions: { enabled: boolean; providers: string[] }
   paymentKinds: Record<string, unknown>
@@ -83,10 +94,16 @@ export const buildCartPricingSettings = (
   const regional = resolveRegionalPricing(ecommerceSettings, dataSourceId)
   const discountEngine = resolveDiscountEngine(ecommerceSettings, dataSourceId)
   const giftCards = resolveGiftCards(ecommerceSettings, dataSourceId, dataSourceType)
+  const storeTax = StoreTax.resolveStoreTax(invoiceSettings)
   return {
     dataSourceId,
     deliveryConfig,
-    taxConfig: { storefrontTaxRate: StorefrontTax.resolveStorefrontTaxRate(invoiceSettings) },
+    taxConfig: {
+      storefrontTaxRate: StorefrontTax.resolveStorefrontTaxRate(invoiceSettings),
+      rate: storeTax.rate,
+      mode: storeTax.mode,
+      delivery: storeTax.taxDelivery,
+    },
     vouchersEnabled: ecommerceSettings.vouchersEnabled === true,
     subscriptions: {
       enabled: ecommerceSettings.subscriptions?.enabled === true,
@@ -111,6 +128,8 @@ export const buildCartPricingSettings = (
             ...deliveryConfig,
             defaultTaxRate: Number(invoiceSettings?.defaultTaxRate) || 0,
             defaultTaxIncluded: invoiceSettings?.taxIncludedInPrice === true,
+            taxMode: storeTax.mode,
+            taxDelivery: storeTax.taxDelivery,
           },
           currency: regional.currency,
           countryCodes: regional.countryCodes,

@@ -131,6 +131,11 @@ function computeDiscountMeta(cartItems, voucher, taxRatePercent, shippingMeta, v
     voucherCode: voucherRule ? voucherRule.code : '',
     voucherFreeShipping: result.voucherShippingDiscount > 0 ? 'true' : 'false',
     voucherDiscountVisible: result.voucherGoodsDiscount > 0 ? 'true' : 'false',
+    // What the goods discount took off each cart line, unrounded and in the
+    // prices the engine was handed: the tax settlement spreads the discount
+    // by it (see \`settleCartTax\`). An engine that reports none leaves the
+    // settlement to spread it by line value.
+    lineDiscounts: __deIsArray(result.lineDiscounts) ? result.lineDiscounts : [],
   }
 }
 

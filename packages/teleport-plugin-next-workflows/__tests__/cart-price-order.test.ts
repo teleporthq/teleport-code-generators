@@ -616,3 +616,84 @@ describe('cart-price-order releases stalled reservations', () => {
     }
   })
 })
+
+describe('cart-price-order — store tax settlement', () => {
+  // The store's tax as the settings module bakes it: the display rate as
+  // before, plus the store rate, the price mode and the delivery switch.
+  const taxed = (mode: 'included' | 'shown' | 'checkout', delivery: boolean) => ({
+    ...baseSettings,
+    taxConfig: {
+      storefrontTaxRate: mode === 'shown' ? 20 : 0,
+      rate: 20,
+      included: mode === 'included',
+      mode,
+      delivery,
+    },
+  })
+  const tenDollars = { teleport_products: [product('p1', { price: 10 })] }
+  const oneLine = { items: [{ productId: 'p1', quantity: 1 }] }
+
+  // $10 at 20% with the $5 delivery fee taxed, delivered and collected.
+  it.each([
+    [
+      'included',
+      {
+        goodsTax: 1.67,
+        shippingShown: 5,
+        shippingTax: 0.83,
+        taxAdded: 0,
+        taxTotal: 2.5,
+        total: 15,
+      },
+      { taxTotal: 1.67, total: 10 },
+    ],
+    [
+      'shown',
+      { goodsTax: 2, shippingShown: 6, shippingTax: 1, taxAdded: 0, taxTotal: 3, total: 18 },
+      { taxTotal: 2, total: 12 },
+    ],
+    [
+      'checkout',
+      { goodsTax: 2, shippingShown: 5, shippingTax: 1, taxAdded: 3, taxTotal: 3, total: 18 },
+      { taxTotal: 2, taxAdded: 2, total: 12 },
+    ],
+  ] as const)('%s: settles the server-priced order', async (mode, delivered, collected) => {
+    const result = await price(oneLine, tenDollars, taxed(mode, true))
+    expect(result.priced).toBe(true)
+    expect(result.settlement).toMatchObject({ ...delivered, rateLabel: '20%' })
+    expect(result.pickupSettlement).toMatchObject({ shippingShown: 0, ...collected })
+    // The fields the baked place-order scripts read keep their meaning.
+    expect(result.subtotal).toBe(10)
+    expect(result.tax).toBe(mode === 'shown' ? 2 : 0)
+    expect(result.total).toBe(mode === 'shown' ? 12 : 10)
+  })
+
+  it('takes the tax after the voucher the database confirmed', async () => {
+    const result = await price(
+      {
+        ...oneLine,
+        voucherCheck: {
+          voucherRow: { id: 'vc1', code: 'FIVE', discount_type: 'fixed', discount_value: 5 },
+        },
+      },
+      tenDollars,
+      { ...taxed('checkout', false), discounts: { automaticDiscounts: false } }
+    )
+    expect(result.settlement).toMatchObject({
+      goodsDiscount: 5,
+      goodsTax: 1,
+      shippingTax: 0,
+      taxAdded: 1,
+      total: 11,
+    })
+    expect(result.displayedAmountDue).toBe(11)
+  })
+
+  it('keeps every old figure for settings baked before the tax modes', async () => {
+    const result = await price(oneLine, tenDollars)
+    expect(result).toMatchObject({ subtotal: 10, tax: 0, total: 10 })
+    expect(result.taxConfig).toEqual({ storefrontTaxRate: 0 })
+    expect(result.settlement).toMatchObject({ taxTotal: 0, shippingShown: 5, total: 15 })
+    expect(result.pickupSettlement).toMatchObject({ taxTotal: 0, total: 10 })
+  })
+})

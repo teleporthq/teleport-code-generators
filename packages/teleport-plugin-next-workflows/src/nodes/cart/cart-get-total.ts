@@ -1,9 +1,14 @@
-import { CartCurrency, DiscountEngine, RegionalPricing } from '@teleporthq/teleport-shared'
+import {
+  CartCurrency,
+  DiscountEngine,
+  RegionalPricing,
+  StoreTax,
+} from '@teleporthq/teleport-shared'
 import { NodeHandlerGenerator, handlerToString } from '../types'
 
 // AMBIENT, not imported: the handler ships as a serialized function with no
-// module scope, and the shared regional-pricing and discount-engine helpers
-// are spliced into its body by `generateHandler` below. See
+// module scope, and the shared regional-pricing, discount-engine and store-tax
+// helpers are spliced into its body by `generateHandler` below. See
 // `commerce-tracking.ts` for why an import would compile to a module reference
 // that throws in the browser.
 declare function __rpQuote(input: Record<string, unknown>): any
@@ -16,6 +21,14 @@ declare function __deTender(input: Record<string, unknown>): { applied: number; 
 declare function __deBool(value: unknown, fallback: boolean): boolean
 declare function __ccCode(value: unknown): string
 declare function __ccCartCurrency(lines: unknown): string
+declare function __txShownUnit(
+  storedUnit: unknown,
+  rate: number,
+  enteredWithTax: boolean,
+  mode: string,
+  decimals: number
+): { unit: number; included: boolean }
+declare function __txSettle(input: Record<string, unknown>): any
 
 async function cart_get_total() {
   try {
@@ -52,6 +65,13 @@ async function cart_get_total() {
     // storefronts exported before storefront tax existed, which correctly
     // resolves to "no tax".
     let storefrontTaxRate = 0
+    // How the store's prices relate to tax (Settings → Taxes), the store rate
+    // and whether the delivery fee is taxed. They price only the `settlement`
+    // fields; a storefront that mirrors no mode reads as today's: tax shown in
+    // prices at the display rate, delivery untaxed.
+    let taxMode = 'shown'
+    let storeTaxRate = 0
+    let taxDelivery = false
     // The voucher the shopper applied, mirrored from the same localStorage the
     // storefront provider reads. The place-order workflow uses ONLY its `id`,
     // to re-read the row from the database — this copy is never trusted for
@@ -137,6 +157,19 @@ async function cart_get_total() {
         if (parsed && typeof parsed === 'object' && parsed.taxConfig) {
           const parsedRate = Number(parsed.taxConfig.storefrontTaxRate)
           storefrontTaxRate = isFinite(parsedRate) && parsedRate > 0 ? parsedRate : 0
+          const parsedMode = parsed.taxConfig.mode
+          taxMode =
+            parsedMode === 'included' || parsedMode === 'shown' || parsedMode === 'checkout'
+              ? parsedMode
+              : parsed.taxConfig.included === true
+              ? 'included'
+              : 'shown'
+          // The display rate is 0 unless prices are shown with their tax, so
+          // the other modes need the store rate itself.
+          const parsedStoreRate = Number(parsed.taxConfig.rate)
+          storeTaxRate =
+            isFinite(parsedStoreRate) && parsedStoreRate > 0 ? parsedStoreRate : storefrontTaxRate
+          taxDelivery = parsed.taxConfig.delivery === true
         }
         if (parsed && typeof parsed === 'object') {
           if (parsed.discounts && typeof parsed.discounts === 'object') {
@@ -283,6 +316,12 @@ async function cart_get_total() {
         taxDecimals: quote.taxDecimals,
         breakdown: quote.breakdown,
         lines: quote.lines,
+        // The prices as the shopper reads them, by the store's tax mode: the
+        // place-order step settles tax from these (new fields; the ones above
+        // keep their meaning).
+        goodsShown: quote.goodsShown,
+        shippingShown: isDigitalOnly ? 0 : quote.shippingShown,
+        taxAddedAtCheckout: quote.taxAddedAtCheckout === true,
       }
     }
 
@@ -339,67 +378,89 @@ async function cart_get_total() {
     // same lines, rules and shopper context, so the amount the place-order
     // workflow compares against (`displayedAmountDue`) is the amount the buyer
     // was shown. Only for a store that mirrored either feature — a legacy
-    // storefront's result keeps every key it ever had and gains none.
+    // storefront's result keeps every key it ever had, and gains only the
+    // settlement below.
     const discountsEnabled = discountsSnapshot !== null && discountsSnapshot.enabled === true
     const giftCardsEnabled = giftCardsSnapshot !== null && giftCardsSnapshot.enabled === true
-    if (discountsEnabled || giftCardsEnabled) {
-      // The lines the engine prices: on a regional store already GROSS in the
-      // destination's tax (rate 0), otherwise the stored NET lines with the
-      // storefront rate — the provider's `regionalVoucherItems` projection.
-      let engineItems: any[] = cart
-      let engineTaxRate = storefrontTaxRate
-      // The delivery fee that would be charged before any discount, priced the
-      // way the provider's `computeShippingMeta` / regional quote prices it.
-      let shippingPrice = 0
-      if (regionalQuote) {
-        engineTaxRate = 0
-        shippingPrice = round(Number(regionalQuote.shippingGross) || 0)
-        engineItems = cart.map((item: any, index: number) => {
-          const key =
-            item && item.id !== undefined && item.id !== null ? String(item.id) : String(index)
-          const quoteLines: any[] = Array.isArray(regionalQuote.lines) ? regionalQuote.lines : []
-          for (const line of quoteLines) {
-            if (line && line.key === key) {
-              return { ...item, price: line.unitGross }
-            }
-          }
-          return item
-        })
-      } else if (deliveryConfig && deliveryConfig.deliveryEnabled === true) {
-        const threshold = round(deliveryConfig.freeDeliveryThreshold)
-        // Same half-cent epsilon as the provider, for the same IEEE-754 drift.
-        const shippingIsFree =
-          deliveryConfig.freeDeliveryEnabled && roundedGross + 0.005 >= threshold
-        shippingPrice = shippingIsFree ? 0 : round(deliveryConfig.deliveryPrice)
-      }
-      // Nothing to ship on a digital-only cart: no fee, so nothing to waive —
-      // the provider priced the page the same way.
-      if (isDigitalOnly) {
-        shippingPrice = 0
-      }
-      const customer = customerSnapshot || (discountsSnapshot && discountsSnapshot.customer) || null
-      const rules: unknown[] = []
-      if (
-        discountsEnabled &&
-        discountsSnapshot.automaticDiscounts === true &&
-        Array.isArray(discountsSnapshot.rows)
-      ) {
-        // Exactly the rows the provider priced: the data route served only the
-        // rules the DATABASE calls live, and the browser clock is not asked
-        // again — the same clock re-prices the order server-side, so a rule
-        // that has since ended is caught there and the feed re-read.
-        for (const row of discountsSnapshot.rows) {
-          if (!row || typeof row !== 'object' || row.status !== 'active') continue
-          const rule = __deNormalizeRule(row, 'automatic')
-          if (rule) rules.push(rule)
+    // A quote whose store adds its tax at checkout shows each line (and the
+    // fee) before that tax; any other quote shows them in the gross form.
+    const quoteAddsTax = !!regionalQuote && regionalQuote.taxAddedAtCheckout === true
+    const finiteOr = (value: unknown, fallback: number) =>
+      typeof value === 'number' && isFinite(value) ? value : fallback
+    const quoteLineFor = (item: any, index: number): any => {
+      const key =
+        item && item.id !== undefined && item.id !== null ? String(item.id) : String(index)
+      const quoteLines: any[] = Array.isArray(regionalQuote.lines) ? regionalQuote.lines : []
+      for (const line of quoteLines) {
+        if (line && line.key === key) {
+          return line
         }
       }
-      const evaluation = __deResolve({
+      return null
+    }
+    // The lines the engine prices, as the shopper sees them: on a regional
+    // store already in the destination's tax (rate 0), otherwise the stored
+    // lines with the storefront display rate — the provider's
+    // `regionalVoucherItems` projection.
+    let engineItems: any[] = cart
+    let engineTaxRate = storefrontTaxRate
+    // The delivery fee that would be charged before any discount, priced the
+    // way the provider's `computeShippingMeta` / regional quote prices it.
+    let shippingPrice = 0
+    if (regionalQuote) {
+      engineTaxRate = 0
+      shippingPrice = round(
+        Number(
+          quoteAddsTax
+            ? finiteOr(regionalQuote.shippingShown, regionalQuote.shippingGross)
+            : regionalQuote.shippingGross
+        ) || 0
+      )
+      engineItems = cart.map((item: any, index: number) => {
+        const line = quoteLineFor(item, index)
+        if (!line) {
+          return item
+        }
+        return {
+          ...item,
+          price: quoteAddsTax ? finiteOr(line.unitShown, line.unitGross) : line.unitGross,
+        }
+      })
+    } else if (deliveryConfig && deliveryConfig.deliveryEnabled === true) {
+      const threshold = round(deliveryConfig.freeDeliveryThreshold)
+      // Same half-cent epsilon as the provider, for the same IEEE-754 drift.
+      const shippingIsFree = deliveryConfig.freeDeliveryEnabled && roundedGross + 0.005 >= threshold
+      shippingPrice = shippingIsFree ? 0 : round(deliveryConfig.deliveryPrice)
+    }
+    // Nothing to ship on a digital-only cart: no fee, so nothing to waive —
+    // the provider priced the page the same way.
+    if (isDigitalOnly) {
+      shippingPrice = 0
+    }
+    const customer = customerSnapshot || (discountsSnapshot && discountsSnapshot.customer) || null
+    const rules: unknown[] = []
+    if (
+      discountsEnabled &&
+      discountsSnapshot.automaticDiscounts === true &&
+      Array.isArray(discountsSnapshot.rows)
+    ) {
+      // Exactly the rows the provider priced: the data route served only the
+      // rules the DATABASE calls live, and the browser clock is not asked
+      // again — the same clock re-prices the order server-side, so a rule
+      // that has since ended is caught there and the feed re-read.
+      for (const row of discountsSnapshot.rows) {
+        if (!row || typeof row !== 'object' || row.status !== 'active') continue
+        const rule = __deNormalizeRule(row, 'automatic')
+        if (rule) rules.push(rule)
+      }
+    }
+    const priceDiscounts = (fee: number) =>
+      __deResolve({
         rules,
         voucher: vouchersEnabled && voucher ? __deNormalizeRule(voucher, 'voucher') : null,
         lines: __deLinesFromCart(engineItems),
         taxRatePercent: engineTaxRate,
-        shippingPrice,
+        shippingPrice: fee,
         customer: {
           isFirstOrder:
             customer && typeof customer.isFirstOrder === 'boolean' ? customer.isFirstOrder : null,
@@ -409,11 +470,105 @@ async function cart_get_total() {
         legacy: !discountsEnabled,
         choice: discountChoice,
       })
+    const evaluation = discountsEnabled || giftCardsEnabled ? priceDiscounts(shippingPrice) : null
+
+    // The tax worked out AFTER discounts (Settings → Taxes): one settlement for
+    // a delivered order and one for a collected one, whose discounts are priced
+    // with no fee to waive — the provider's `pickupDiscountMeta`. New fields
+    // only: `subtotal`, `tax` and `total` above keep their meaning for the
+    // place-order scripts baked before them. A settlement that cannot be worked
+    // out is left off rather than costing the old fields their figures.
+    const settleWith = (priced: any, fee: number | null) => {
+      const shares: unknown[] =
+        priced && Array.isArray(priced.lineDiscounts) ? priced.lineDiscounts : []
+      const lines: Array<Record<string, unknown>> = []
+      for (let index = 0; index < engineItems.length; index++) {
+        const engineItem = engineItems[index]
+        // The engine skips the same entries, so its shares line up by position.
+        if (!engineItem || typeof engineItem !== 'object') continue
+        const rawShare = Number(shares[lines.length])
+        const discount = isFinite(rawShare) && rawShare > 0 ? rawShare : 0
+        const quoteLine = regionalQuote ? quoteLineFor(cart[index], index) : null
+        if (quoteLine) {
+          const lineGross = Number(quoteLine.lineGross) || 0
+          lines.push({
+            shown: quoteAddsTax ? finiteOr(quoteLine.lineShown, lineGross) : lineGross,
+            rate: Number(quoteLine.taxRate) || 0,
+            included:
+              quoteAddsTax && typeof quoteLine.shownIncluded === 'boolean'
+                ? quoteLine.shownIncluded
+                : true,
+            discount,
+          })
+        } else {
+          const unit = __txShownUnit(
+            engineItem.price || 0,
+            storeTaxRate,
+            taxMode === 'included',
+            taxMode,
+            2
+          )
+          lines.push({
+            shown: (engineItem.quantity || 1) * unit.unit,
+            rate: storeTaxRate,
+            included: unit.included,
+            discount,
+          })
+        }
+      }
+      let shipping: Record<string, unknown> | null = null
+      if (fee !== null) {
+        const effective = Math.max(0, round(fee - (Number(priced && priced.shippingDiscount) || 0)))
+        if (regionalQuote) {
+          // The quote taxed its fee already: the shown fee carries the tax
+          // unless the store adds it at checkout.
+          shipping = {
+            shown: effective,
+            rate: Number(regionalQuote.shippingTax) > 0 ? Number(regionalQuote.taxRate) || 0 : 0,
+            included: !quoteAddsTax || regionalQuote.taxIncluded === true,
+          }
+        } else if (taxDelivery && storeTaxRate > 0) {
+          // The fee follows the store's mode like a price does.
+          const shownFee = __txShownUnit(
+            effective,
+            storeTaxRate,
+            taxMode === 'included',
+            taxMode,
+            2
+          )
+          shipping = { shown: shownFee.unit, rate: storeTaxRate, included: shownFee.included }
+        } else {
+          shipping = { shown: effective, rate: 0, included: true }
+        }
+      }
+      return __txSettle({
+        lines,
+        goodsDiscount: priced ? priced.goodsDiscount : 0,
+        shipping,
+        decimals: regionalQuote && regionalQuote.taxDecimals === 0 ? 0 : 2,
+      })
+    }
+    let settlement: any = null
+    try {
+      const deliveryPriced = evaluation || priceDiscounts(shippingPrice)
+      const pickupPriced = shippingPrice > 0 ? priceDiscounts(0) : deliveryPriced
+      const delivered = settleWith(deliveryPriced, shippingPrice)
+      result.pickupSettlement = settleWith(pickupPriced, null)
+      result.settlement = delivered
+      settlement = delivered
+    } catch (_settleErr) {
+      settlement = null
+    }
+
+    if (evaluation) {
       const effectiveShipping = Math.max(0, round(shippingPrice - evaluation.shippingDiscount))
-      const deliveryTotal = Math.max(
-        0,
-        round(roundedGross + effectiveShipping - evaluation.goodsDiscount)
-      )
+      // What the delivered order costs. A store that adds its tax at checkout,
+      // or taxes its delivery fee, owes the settlement's total; every other
+      // store the goods and fee as they always were.
+      const deliveryTotal =
+        settlement && (taxMode === 'checkout' || taxDelivery)
+          ? settlement.total
+          : Math.max(0, round(roundedGross + effectiveShipping - evaluation.goodsDiscount))
       if (discountsEnabled) {
         const appliedIds: string[] = []
         for (const entry of evaluation.applied) {
@@ -518,6 +673,9 @@ export const cartGetTotal: NodeHandlerGenerator = {
       DiscountEngine.generateDiscountEngineHelperCode() +
       '\n' +
       CartCurrency.generateCartCurrencyHelperCode() +
+      '\n' +
+      StoreTax.generateStoreTaxHelperCode() +
+      '\n' +
       source.slice(bodyStart)
     )
   },

@@ -2687,6 +2687,14 @@ export interface UIDLInvoiceSettings {
   nextInvoiceNumber: number
   defaultTaxRate: number
   taxIncludedInPrice: boolean
+  /**
+   * Read only when `taxIncludedInPrice` is false: prices are shown before tax
+   * and the checkout adds the tax as its own row. Absent or false keeps prices
+   * shown with their tax (the store tax mode `shown`).
+   */
+  taxAddedAtCheckout?: boolean
+  /** The delivery fee is taxed at the store rate, in the store's mode. Absent = untaxed. */
+  taxDeliveryFee?: boolean
   showDiscount: boolean
   companyDetails: UIDLCompanyDetails
   template: { document: UIDLInvoiceLayoutNode }

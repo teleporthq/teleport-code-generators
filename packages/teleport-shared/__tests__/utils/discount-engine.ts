@@ -52,6 +52,8 @@ interface DiscountEngineFixture {
     eligibleProductIds: string[]
     options: Array<{ key: string; label: string; saving: number; selected: boolean }>
     choice: string
+    /** Each input line's share of the goods discount, rounded to cents; stated by some rows. */
+    lineDiscounts?: number[]
   }
 }
 
@@ -1406,6 +1408,160 @@ const DISCOUNT_ENGINE_FIXTURES: DiscountEngineFixture[] = [
       choice: '',
     },
   },
+  {
+    name: 'fixed-voucher-line-shares',
+    rules: [],
+    voucher: {
+      id: 'v-fifteen',
+      code: 'FIFTEEN',
+      discount_type: 'fixed',
+      discount_value: '15.00',
+      applies_to_all_products: 't',
+    },
+    cartItems: [
+      { productId: 'p1', price: 10, quantity: 1, categoryIds: [] },
+      { productId: 'p2', price: 20, quantity: 1, categoryIds: [] },
+    ],
+    taxRatePercent: 0,
+    shippingPrice: 5,
+    customer: NO_CUSTOMER,
+    legacy: false,
+    expected: {
+      goodsDiscount: 15,
+      shippingDiscount: 0,
+      automaticGoodsDiscount: 0,
+      voucherGoodsDiscount: 15,
+      voucherApplied: true,
+      voucherRejection: '',
+      appliedIds: ['v-fifteen'],
+      eligibleProductIds: ['p1', 'p2'],
+      options: [],
+      choice: '',
+      lineDiscounts: [5, 10],
+    },
+  },
+  {
+    name: 'percent-voucher-line-shares',
+    rules: [],
+    voucher: VOUCHER_TEN_PERCENT,
+    cartItems: [
+      { productId: 'p1', price: 10, quantity: 1, categoryIds: [] },
+      { productId: 'p2', price: 10, quantity: 2, categoryIds: [] },
+    ],
+    taxRatePercent: 20,
+    shippingPrice: 5,
+    customer: NO_CUSTOMER,
+    legacy: false,
+    expected: {
+      goodsDiscount: 3.6,
+      shippingDiscount: 0,
+      automaticGoodsDiscount: 0,
+      voucherGoodsDiscount: 3.6,
+      voucherApplied: true,
+      voucherRejection: '',
+      appliedIds: ['v-ten'],
+      eligibleProductIds: ['p1', 'p2'],
+      options: [],
+      choice: '',
+      lineDiscounts: [1.2, 2.4],
+    },
+  },
+  {
+    name: 'bxgy-line-shares',
+    rules: [
+      {
+        id: 'a-b2g1',
+        name: 'Buy two get one',
+        discount_type: 'buy_x_get_y',
+        discount_value: 0,
+        buy_quantity: 2,
+        get_quantity: 1,
+        applies_to_all_products: 't',
+      },
+    ],
+    voucher: null,
+    cartItems: [
+      { productId: 'p1', price: 30, quantity: 1, categoryIds: [] },
+      { productId: 'p2', price: 10, quantity: 1, categoryIds: [] },
+      { productId: 'p3', price: 20, quantity: 1, categoryIds: [] },
+    ],
+    taxRatePercent: 0,
+    shippingPrice: 5,
+    customer: NO_CUSTOMER,
+    legacy: false,
+    expected: {
+      goodsDiscount: 10,
+      shippingDiscount: 0,
+      automaticGoodsDiscount: 10,
+      voucherGoodsDiscount: 0,
+      voucherApplied: false,
+      voucherRejection: '',
+      appliedIds: ['a-b2g1'],
+      eligibleProductIds: [],
+      options: [],
+      choice: '',
+      lineDiscounts: [0, 10, 0],
+    },
+  },
+  {
+    name: 'ineligible-gift-card-line',
+    rules: [],
+    voucher: VOUCHER_TEN_PERCENT,
+    cartItems: [
+      { productId: 'p1', price: 100, quantity: 1, categoryIds: [] },
+      { productId: 'g1', price: 40, quantity: 1, categoryIds: [], isGiftCard: 't' },
+    ],
+    taxRatePercent: 0,
+    shippingPrice: 5,
+    customer: NO_CUSTOMER,
+    legacy: false,
+    expected: {
+      goodsDiscount: 10,
+      shippingDiscount: 0,
+      automaticGoodsDiscount: 0,
+      voucherGoodsDiscount: 10,
+      voucherApplied: true,
+      voucherRejection: '',
+      appliedIds: ['v-ten'],
+      eligibleProductIds: ['p1'],
+      options: [],
+      choice: '',
+      lineDiscounts: [10, 0],
+    },
+  },
+  {
+    name: 'zero-quantity-line-keeps-its-place',
+    rules: [],
+    voucher: {
+      id: 'v-fifteen',
+      code: 'FIFTEEN',
+      discount_type: 'fixed',
+      discount_value: '15.00',
+      applies_to_all_products: 't',
+    },
+    cartItems: [
+      { productId: 'p1', price: 10, quantity: 1, categoryIds: [] },
+      { productId: 'p0', price: 99, quantity: 0, categoryIds: [] },
+      { productId: 'p2', price: 20, quantity: 1, categoryIds: [] },
+    ],
+    taxRatePercent: 0,
+    shippingPrice: 5,
+    customer: NO_CUSTOMER,
+    legacy: false,
+    expected: {
+      goodsDiscount: 15,
+      shippingDiscount: 0,
+      automaticGoodsDiscount: 0,
+      voucherGoodsDiscount: 15,
+      voucherApplied: true,
+      voucherRejection: '',
+      appliedIds: ['v-fifteen'],
+      eligibleProductIds: ['p1', 'p2'],
+      options: [],
+      choice: '',
+      lineDiscounts: [5, 0, 10],
+    },
+  },
 ]
 
 const GIFT_CARD_TENDER_FIXTURES: GiftCardTenderFixture[] = [
@@ -1517,6 +1673,8 @@ describe('discount engine — storefront copy against the shared parity table', 
         choice: fixture.choice,
       })
       const applied = result.applied as Array<{ id: string }>
+      const lineDiscounts = result.lineDiscounts as number[]
+      const { lineDiscounts: expectedShares, ...expectedSummary } = fixture.expected
       expect({
         goodsDiscount: result.goodsDiscount,
         shippingDiscount: result.shippingDiscount,
@@ -1528,7 +1686,19 @@ describe('discount engine — storefront copy against the shared parity table', 
         eligibleProductIds: result.eligibleProductIds,
         options: result.options,
         choice: result.choice,
-      }).toEqual(fixture.expected)
+      }).toEqual(expectedSummary)
+      if (expectedShares) {
+        expect(lineDiscounts.map((share) => Math.round(share * 100) / 100)).toEqual(expectedShares)
+      }
+
+      // Every row: one share per input line, none negative, adding up to the goods discount.
+      expect(lineDiscounts).toHaveLength(fixture.cartItems.length)
+      let sharesTotal = 0
+      for (const share of lineDiscounts) {
+        expect(share).toBeGreaterThanOrEqual(0)
+        sharesTotal += share
+      }
+      expect(Math.abs(sharesTotal - (result.goodsDiscount as number))).toBeLessThanOrEqual(0.01)
     }
   )
 

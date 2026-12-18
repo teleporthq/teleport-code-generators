@@ -14,9 +14,11 @@
  * taken off the goods first and only then off the shipping, exactly as the
  * payment line items split it, and each part's tax shrinks in proportion.
  *
- * The printed rows add up too: `subtotal` (goods, net) + `taxAmount` (goods
- * AND shipping tax) + `shippingNet` = `total`. Delivery is therefore shown net
- * of its tax, or its tax would be counted twice.
+ * The printed rows add up too: `subtotal` (goods, net, after the discount) +
+ * `taxAmount` (goods AND shipping tax) + `shippingNet` = `total`. Delivery is
+ * therefore shown net of its tax, or its tax would be counted twice.
+ * `goodsNet` is the goods net BEFORE the discount: the invoice's Subtotal row,
+ * whose difference from `subtotal` is the discount in net terms.
  *
  * An order without a breakdown — every order placed before regions existed —
  * returns null and keeps the single-rate arithmetic it was always invoiced with.
@@ -102,6 +104,7 @@ function resolveRegionalInvoiceTax(breakdown, items, discountAmount, shippingAmo
   return {
     taxRate: standardRate,
     taxIncluded: standardIncluded,
+    goodsNet: goodsGross - goodsTax,
     subtotal: goodsAfter - allocatedGoodsTax,
     taxAmount: allocatedGoodsTax + allocatedShippingTax,
     shippingNet: shippingAfter - allocatedShippingTax,

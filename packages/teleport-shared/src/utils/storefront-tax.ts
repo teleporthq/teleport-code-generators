@@ -1,4 +1,5 @@
 import { UIDLInvoiceSettings } from '@teleporthq/teleport-types'
+import { displayTaxRate, resolveStoreTax } from './store-tax'
 
 /**
  * Storefront-facing view of the invoice panel's Tax card
@@ -23,17 +24,16 @@ import { UIDLInvoiceSettings } from '@teleporthq/teleport-types'
  * whole catalogue. A missing `taxIncludedInPrice` is "added on top" — documents
  * created before the field existed coerce that way everywhere else too.
  *
+ * A store that adds its tax at checkout (`taxAddedAtCheckout`) shows prices
+ * before tax, so the rate is 0 there too: this is `displayTaxRate` of the
+ * store's tax settings (`store-tax.ts`).
+ *
  * Mirrors the editor's copy in teleport-gui
  * `app/project-page/features/e-commerce/utils/storefront-tax.ts`. Keep the two
  * in lockstep.
  */
-export const resolveStorefrontTaxRate = (invoiceSettings?: UIDLInvoiceSettings | null): number => {
-  if (!invoiceSettings || invoiceSettings.taxIncludedInPrice === true) {
-    return 0
-  }
-  const rate = Number(invoiceSettings.defaultTaxRate)
-  return Number.isFinite(rate) && rate > 0 ? rate : 0
-}
+export const resolveStorefrontTaxRate = (invoiceSettings?: UIDLInvoiceSettings | null): number =>
+  displayTaxRate(resolveStoreTax(invoiceSettings))
 
 /**
  * Gross counterpart of a stored (net) amount. Returns the amount untouched when
@@ -140,6 +140,10 @@ function grossLineMoney(unitAmount, quantity, storedTotal) {
  * `paidAmountAt`) and DERIVES it only for a line written before the record
  * existed: from the rate its order's `tax_breakdown` recorded for it (an order
  * priced by region), else from `STOREFRONT_TAX_RATE`.
+ *
+ * A `tax` handed to `grossAmountAt` / `paidAmountAt` is read for `rate`,
+ * `included` and `decimals` only; extra keys (the store tax snapshot's `mode`
+ * and `delivery`) are ignored.
  *
  * Requires the prelude from `generateStorefrontTaxHelperCode` in scope.
  */
