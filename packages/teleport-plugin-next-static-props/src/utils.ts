@@ -1,5 +1,5 @@
 import * as types from '@babel/types'
-import { ASTUtils } from '@teleporthq/teleport-plugin-common'
+import { ASTBuilders, ASTUtils } from '@teleporthq/teleport-plugin-common'
 import { UIDLInitialPropsData, UIDLResources } from '@teleporthq/teleport-types'
 import { StringUtils } from '@teleporthq/teleport-shared'
 
@@ -72,10 +72,13 @@ export const generateInitialPropsAST = (
               [types.identifier('error')]
             )
           ),
-          // A fetch that FAILED is not a row that does not exist: without
-          // `revalidate` the 404 is cached for good, so one timeout or rate
-          // limit — every details page calls its source while the site builds —
-          // left that record unreachable until the next deploy.
+          // A fetch that FAILED is not a row that does not exist. On a live
+          // rebuild it throws, so the last good page stays (see the builder);
+          // per-request pages cache nothing and keep answering 404. While the
+          // site builds it answers 404 WITH `revalidate`: without it the 404 is
+          // cached for good, so one timeout or rate limit left that record
+          // unreachable until the next deploy.
+          ...(useServerSideProps ? [] : [ASTBuilders.createRethrowFailedReadOutsideBuild('error')]),
           types.returnStatement(
             types.objectExpression(
               [

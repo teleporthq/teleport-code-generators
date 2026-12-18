@@ -553,7 +553,9 @@ async function fetchData(params = {}, options = {}) {
   await ${handlerExport}(req, res)
   
   if (statusCode !== 200 || !result || !result.success) {
-    throw new Error(result?.error || 'Failed to fetch data')
+    const error = new Error(result?.error || 'Failed to fetch data')
+    error.status = statusCode
+    throw error
   }
   
   return result.data
@@ -579,7 +581,9 @@ async function fetchCount(params = {}, options = {}) {
   await ${countExport}(req, res)
   
   if (statusCode !== 200 || !result || !result.success) {
-    throw new Error(result?.error || 'Failed to get count')
+    const error = new Error(result?.error || 'Failed to get count')
+    error.status = statusCode
+    throw error
   }
   
   return result.count
