@@ -7,7 +7,7 @@ import {
 } from '@teleporthq/teleport-types'
 import { StringUtils, UIDLUtils, GenericUtils } from '@teleporthq/teleport-shared'
 import * as types from '@babel/types'
-import { ASTUtils } from '@teleporthq/teleport-plugin-common'
+import { ASTBuilders, ASTUtils } from '@teleporthq/teleport-plugin-common'
 import { extractResourceIntoNextAPIFolder } from './utils'
 
 /*
@@ -198,6 +198,7 @@ export const createNextPagesInlineFetchPlugin: ComponentPluginFactory<{}> = () =
             types.catchClause(
               types.identifier('error'),
               types.blockStatement([
+                ASTBuilders.createRethrowFailedReadOutsideBuild('error'),
                 types.returnStatement(
                   types.objectExpression([
                     types.objectProperty(types.identifier('props'), types.objectExpression([])),

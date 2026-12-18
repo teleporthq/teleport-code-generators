@@ -120,7 +120,8 @@ describe('teleport-plugin-next-static-props: two rows at one address', () => {
       makeStructure({ redirect: { destinationField: 'redirectUrl', typeField: 'redirectType' } })
     )
     expect(blog).not.toContain('ownRowsResponse')
-    expect(blog).not.toContain('NEXT_PHASE')
+    // The redirect's pre-render guard; the failed-read catch checks the phase too.
+    expect(blog).not.toContain('process.env.NEXT_PHASE === "phase-production-build"')
   })
 
   it('keeps the props return the only top-level return', async () => {

@@ -8,7 +8,7 @@ import {
   UIDLDynamicReference,
 } from '@teleporthq/teleport-types'
 import { UIDLUtils, StringUtils } from '@teleporthq/teleport-shared'
-import { RouteUtils } from '@teleporthq/teleport-plugin-common'
+import { ASTBuilders, RouteUtils } from '@teleporthq/teleport-plugin-common'
 import {
   extractDataSourceIntoNextAPIFolder,
   extractDataSourceIntoGetStaticProps,
@@ -939,11 +939,19 @@ export const createNextPagesDataSourcePlugin: ComponentPluginFactory<{}> = () =>
                           ]
                         )
                       ),
+                      // As the non-paginated shape in `utils.ts`: a live
+                      // rebuild keeps the last good page, the build's empty
+                      // page carries the window.
+                      ASTBuilders.createRethrowFailedReadOutsideBuild('error'),
                       types.returnStatement(
                         types.objectExpression([
                           types.objectProperty(
                             types.identifier('props'),
                             types.objectExpression([])
+                          ),
+                          types.objectProperty(
+                            types.identifier('revalidate'),
+                            types.numericLiteral(DATA_SOURCE_ISR_REVALIDATE_SECONDS)
                           ),
                         ])
                       ),
