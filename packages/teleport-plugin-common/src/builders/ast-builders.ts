@@ -359,3 +359,49 @@ export const createDynamicDOMInjectionNode = (
     true
   )
 }
+
+/**
+ * `if (<not in next build> && <the source did not answer about the row>) throw <error>`,
+ * placed before the fallback return in the catch of a generated getStaticProps.
+ *
+ * What getStaticProps returns while a live page is rebuilt (ISR) is cached in place of
+ * the page. A read that FAILED (timeout, rate limit, no free database connection) must
+ * not replace it: thrown, Next.js keeps serving the last good version and retries on a
+ * later visit. Answered, a burst of rebuilds that ran out of database connections cached
+ * a 404 over hundreds of good pages.
+ *
+ * During `next build` there is no earlier version and a throw fails the whole build, so
+ * the fallback answers there, with its revalidate window.
+ *
+ * A 4xx the source gave, other than 408 and 429, is an answer about the row itself (gone,
+ * or refused to this reader), so the fallback answers it at runtime too. The status
+ * travels on the error the data-source reader throws.
+ */
+export const createRethrowFailedReadOutsideBuild = (
+  errorName: string,
+  t = types
+): types.IfStatement => {
+  const outsideBuild = t.binaryExpression(
+    '!==',
+    t.memberExpression(
+      t.memberExpression(t.identifier('process'), t.identifier('env')),
+      t.identifier('NEXT_PHASE')
+    ),
+    t.stringLiteral('phase-production-build')
+  )
+  const status = () =>
+    t.optionalMemberExpression(t.identifier(errorName), t.identifier('status'), false, true)
+  const sourceAnswered = [
+    t.binaryExpression('<', status(), t.numericLiteral(500)),
+    t.binaryExpression('!==', status(), t.numericLiteral(408)),
+    t.binaryExpression('!==', status(), t.numericLiteral(429)),
+  ].reduce<types.Expression>(
+    (all, condition) => t.logicalExpression('&&', all, condition),
+    t.binaryExpression('>=', status(), t.numericLiteral(400))
+  )
+
+  return t.ifStatement(
+    t.logicalExpression('&&', outsideBuild, t.unaryExpression('!', sourceAnswered)),
+    t.blockStatement([t.throwStatement(t.identifier(errorName))])
+  )
+}

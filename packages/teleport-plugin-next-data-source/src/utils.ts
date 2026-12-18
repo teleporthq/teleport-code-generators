@@ -10,7 +10,7 @@ import {
   UIDLStateDefinition,
 } from '@teleporthq/teleport-types'
 import * as types from '@babel/types'
-import { ASTUtils } from '@teleporthq/teleport-plugin-common'
+import { ASTBuilders, ASTUtils } from '@teleporthq/teleport-plugin-common'
 import { GenericUtils, StringUtils } from '@teleporthq/teleport-shared'
 import { generateDataSourceFetcherWithCore } from './data-source-fetchers'
 import type { EntityTransformOptions } from './transformations'
@@ -1922,9 +1922,16 @@ export const extractDataSourceIntoGetStaticProps = (
                 [types.stringLiteral('Error in getStaticProps:'), types.identifier('error')]
               )
             ),
+            // A live rebuild keeps the last good page; the build's empty page
+            // carries the window, or it would stay empty until the next deploy.
+            ASTBuilders.createRethrowFailedReadOutsideBuild('error'),
             types.returnStatement(
               types.objectExpression([
                 types.objectProperty(types.identifier('props'), types.objectExpression([])),
+                types.objectProperty(
+                  types.identifier('revalidate'),
+                  types.numericLiteral(DATA_SOURCE_ISR_REVALIDATE_SECONDS)
+                ),
               ])
             ),
           ])
