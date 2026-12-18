@@ -611,11 +611,11 @@ describe('EcommerceProvider — discount projections', () => {
       expect(emitted).toContain('const NO_SHIPPING_META = { shippingPrice: 0 }')
       expect(emitted).toContain('const pickupDiscountMeta = useMemo(')
       expect(emitted).toContain(
-        'const pickupTotal = Math.max(0, roundMoney(cartGoodsTotal - pickupDiscountMeta.goodsDiscount))'
+        'roundMoney(cartGoodsTotal - pickupDiscountMeta.goodsDiscount + storeTaxAdded(pickupTaxSettlement))'
       )
       // The delivery shape still prices with the quoted fee.
       expect(emitted).toContain(
-        'roundMoney(cartGoodsTotal + effectiveShippingPrice - discountMeta.goodsDiscount)'
+        'cartGoodsTotal + effectiveShippingPrice - discountMeta.goodsDiscount + storeTaxAdded(taxSettlement)'
       )
     }
   })

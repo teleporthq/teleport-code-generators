@@ -1,5 +1,5 @@
 import { UIDLEcommerceRegionalPricing, UIDLEcommerceSettings } from '@teleporthq/teleport-types'
-import { RegionalPricing } from '@teleporthq/teleport-shared'
+import { RegionalPricing, StoreTax } from '@teleporthq/teleport-shared'
 
 /**
  * The storefront half of shipping zones + tax jurisdictions, as the source
@@ -50,6 +50,10 @@ export interface RegionalPricingStoreDefaults {
   freeDeliveryThreshold: number
   defaultTaxRate: number
   defaultTaxIncluded: boolean
+  /** How prices show tax (Settings → Taxes): an "added" row is grossed up only in `shown`. */
+  taxMode: StoreTax.StoreTaxMode
+  /** The store's own delivery fee is taxed where no tax row decides it. */
+  taxDelivery: boolean
 }
 
 /**
@@ -139,8 +143,24 @@ function regionalLineFor(quote, item, index) {
   return null
 }
 
-// A line's money in the DESTINATION's tax. The struck "was" price is grossed at
-// the same rate as the price beside it, or the two would not be comparable.
+// The quote's figures as shoppers see them (Settings → Taxes): before an added
+// tax in the store's 'checkout' mode, with it otherwise. A quote without the
+// shown figures prices every line with its tax, so its gross ones stand in.
+function regionalUnitShown(line) {
+  return typeof line.unitShown === 'number' ? line.unitShown : line.unitGross
+}
+
+function regionalLineShown(line) {
+  return typeof line.lineShown === 'number' ? line.lineShown : line.lineGross
+}
+
+function regionalGoodsShown(quote) {
+  return typeof quote.goodsShown === 'number' ? quote.goodsShown : quote.goodsGross
+}
+
+// A line's money in the DESTINATION's tax. The struck "was" price is shown by
+// the same rule and rate as the price beside it, or the two would not be
+// comparable.
 function regionalLinePricing(quote, item, index) {
   const line = regionalLineFor(quote, item, index)
   const hasDiscount = cartItemHasDiscount(item)
@@ -152,11 +172,11 @@ function regionalLinePricing(quote, item, index) {
     }
   }
   return {
-    unitPrice: line.unitGross,
-    lineTotal: line.lineGross,
+    unitPrice: regionalUnitShown(line),
+    lineTotal: regionalLineShown(line),
     originalLineTotal: hasDiscount
       ? __rpRound(
-          __rpGrossAmount(item.originalPrice, line.taxRate, line.taxIncluded, quote.taxDecimals) *
+          __txShownUnit(item.originalPrice, line.taxRate, line.taxIncluded, STORE_TAX.mode, quote.taxDecimals).unit *
             cartItemQuantity(item),
           quote.taxDecimals
         )
@@ -164,13 +184,39 @@ function regionalLinePricing(quote, item, index) {
   }
 }
 
-// The lines the voucher rule prices against, already GROSS in the destination's
+// The lines the voucher rule prices against, already SHOWN in the destination's
 // tax — so the rule must be handed a rate of 0, never asked to tax them again.
 function regionalVoucherItems(quote, cartItems) {
   return cartItems.map(function (item, index) {
     const line = regionalLineFor(quote, item, index)
-    return line ? Object.assign({}, item, { price: line.unitGross }) : item
+    return line ? Object.assign({}, item, { price: regionalUnitShown(line) }) : item
   })
+}
+
+// Each cart line as the tax settlement reads it: its shown total, the rate the
+// quote picked for it and whether that shown total already contains the tax.
+// A line the quote did not price counts for nothing, as in the quote's goods.
+function regionalTaxLines(quote, cartItems) {
+  return cartItems.map(function (item, index) {
+    const line = regionalLineFor(quote, item, index)
+    if (!line) return { shown: 0, rate: 0, included: true }
+    return {
+      shown: regionalLineShown(line),
+      rate: line.taxRate,
+      included: typeof line.shownIncluded === 'boolean' ? line.shownIncluded : true,
+    }
+  })
+}
+
+// The delivery fee as the tax settlement reads it: taxed at the destination's
+// rate when the quote taxed it, on top only when the tax is added at checkout
+// and the destination's standard row does not include it.
+function regionalTaxShipping(quote, shown) {
+  return {
+    shown: shown,
+    rate: quote.shippingTax > 0 ? quote.taxRate : 0,
+    included: !quote.taxAddedAtCheckout || quote.taxIncluded === true,
+  }
 }
 
 // Same shape \`computeShippingMeta\` returns, so everything downstream of it —
@@ -178,7 +224,7 @@ function regionalVoucherItems(quote, cartItems) {
 function regionalShippingMeta(quote) {
   return {
     shippingIsFree: quote.shippingIsFree,
-    shippingPrice: quote.shippingGross,
+    shippingPrice: typeof quote.shippingShown === 'number' ? quote.shippingShown : quote.shippingGross,
     totalWithShipping: quote.total,
     freeDeliveryProgress: quote.freeShippingProgress + '%',
     freeDeliveryRemaining: quote.freeShippingRemaining,
@@ -186,14 +232,16 @@ function regionalShippingMeta(quote) {
 }
 
 // What the checkout's shipping-method list binds. Flags are 'true'/'false'
-// STRINGS because a rendering condition compares strings.
+// STRINGS because a rendering condition compares strings. A fee whose tax is
+// added at checkout is listed before that tax, like the fee in the summary.
 function regionalShippingOptions(quote) {
+  const beforeTax = quote.taxAddedAtCheckout === true && quote.taxIncluded !== true
   return quote.options.map(function (option) {
     return {
       id: option.id,
       name: option.name,
       estimatedDays: option.estimatedDays,
-      price: formatCartMoney(option.gross),
+      price: formatCartMoney(beforeTax && !option.isFree ? option.price : option.gross),
       isFree: option.isFree ? 'true' : 'false',
       selected: option.id === quote.selectedRateId ? 'true' : 'false',
     }

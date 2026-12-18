@@ -116,6 +116,10 @@ async function readOrder(client, orderId, baseUrl) {
   }, 0);
   var number = text(order.order_number);
   var hasShippingAddress = !!(order.shipping_address || order.shipping_city || order.shipping_country);
+  // Every tax in the order after its discounts, included in the prices or
+  // added, where checkout recorded it (\`tax_total\`, beside \`tax_mode\`): the
+  // tax the total was charged with. An older order keeps the figure it stored.
+  var recordedTaxTotal = num(order.tax_total);
   return {
     id: String(order.id),
     number: number,
@@ -123,7 +127,7 @@ async function readOrder(client, orderId, baseUrl) {
     paymentStatus: text(order.payment_status),
     total: num(order.total_amount),
     subtotal: subtotal,
-    tax: num(order.tax_amount) || 0,
+    tax: recordedTaxTotal !== null ? recordedTaxTotal : num(order.tax_amount) || 0,
     shipping: num(order.shipping_amount) || 0,
     discount: num(order.discount_amount) || 0,
     currency: text(order.currency),

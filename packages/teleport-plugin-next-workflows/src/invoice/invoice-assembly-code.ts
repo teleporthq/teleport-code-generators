@@ -1,5 +1,5 @@
 import { UIDLInvoiceSettings } from '@teleporthq/teleport-types'
-import { ProductOptions } from '@teleporthq/teleport-shared'
+import { ProductOptions, StoreTax } from '@teleporthq/teleport-shared'
 import { REGIONAL_INVOICE_TAX_CODE } from './regional-invoice-tax-code'
 import { CONFIGURED_NEXTAUTH_URL_EXPRESSION } from '../configured-nextauth-url'
 import { generateSelfCallHeadersCode } from '../self-call-headers'
@@ -40,8 +40,12 @@ function invoiceLinkSignature(invoiceId, expires, secret) {
  * the original. Neither route prices, taxes or discounts anything itself.
  */
 export const generateInvoiceAssemblyCode = (settings: UIDLInvoiceSettings): string => {
-  const defaultTaxRate = settings.defaultTaxRate || 0
-  const taxIncludedInPrice = settings.taxIncludedInPrice === true
+  // The store's tax as Settings → Taxes holds it: the rate whatever the mode
+  // (an order the record does not cover was taxed at it), and whether stored
+  // prices include it.
+  const storeTax = StoreTax.resolveStoreTax(settings)
+  const defaultTaxRate = storeTax.rate
+  const taxIncludedInPrice = storeTax.mode === 'included'
   const templateDocumentJson = settings.template?.document
     ? JSON.stringify(settings.template.document)
     : 'null'
@@ -59,6 +63,7 @@ var DEFAULT_CURRENCY = "USD";
 var TAX_INCLUDED_IN_PRICE = ${taxIncludedInPrice};
 var TEMPLATE_DOCUMENT = ${templateDocumentJson};
 ${REGIONAL_INVOICE_TAX_CODE}
+${StoreTax.generateStoreTaxHelperCode()}
 ${ProductOptions.generateProductOptionsHelperCode()}
 
 // The invoice details an order's metadata (JSON text) carries beside its
@@ -288,6 +293,181 @@ async function deleteStoredInvoicePdf(fileId) {
   }
 }
 
+// The price mode checkout recorded on an order (\`teleport_orders.tax_mode\`);
+// '' for an order placed before the record existed.
+function recordedTaxMode(value) {
+  var mode = String(value == null ? '' : value).trim().toLowerCase();
+  return mode === 'included' || mode === 'shown' || mode === 'checkout' ? mode : '';
+}
+
+// A recorded figure, or null where the column is absent or NULL: never
+// recorded, which is not the same as 0.
+function recordedAmount(value) {
+  if (value == null || value === '') return null;
+  var n = Number(value);
+  return isFinite(n) ? n : null;
+}
+
+// The line of an order's regional record a line was charged by: the first one
+// not yet claimed with its product and variant.
+function claimBreakdownLine(breakdown, claimed, item) {
+  for (var l = 0; l < breakdown.lines.length; l++) {
+    var line = breakdown.lines[l];
+    if (!line || claimed.indexOf(l) !== -1) continue;
+    if (
+      String(line.productId || '') === String(item.productId || '') &&
+      String(line.variantId || '') === String(item.variantId || '')
+    ) {
+      claimed.push(l);
+      return line;
+    }
+  }
+  return null;
+}
+
+// The invoice's tax and summary rows, in NET terms whatever the store's price
+// mode, worked out AFTER discounts (Settings → Taxes):
+//
+//   subtotal − discount = subtotalAfterDiscount
+//   subtotalAfterDiscount + taxAmount + shippingNet = total
+//
+// The rows add up by construction: every one is taken in whole cents (units of
+// the currency's decimals) and the discount is the difference of the two
+// subtotals — \`discount_net = subtotal_net − Σ bucket(taxable − tax)\`.
+//
+// A line's shown price is what the buyer saw and what a discount came off:
+// with tax in the \`included\` and \`shown\` modes, before tax in
+// \`checkout\` (except a regional line whose own prices include it). It is the
+// price the line recorded it was paid (\`total_price_paid\`), else derived from
+// the stored price the way checkout showed it.
+//
+// An order that RECORDED its tax (\`input.recorded\`: it has a \`tax_mode\`) is
+// printed from that record — \`tax_total\` (goods and delivery, after
+// discounts), the delivery's part \`shipping_tax_amount\`, each line's tax after
+// its \`order_discount_share\` — so the invoice says what was charged. An older
+// order is settled here with the store rule (\`__txSettle\`): the discount it
+// stored is in shown terms, its delivery was charged untaxed and on top.
+//
+// input: { items, records (the hydrated rows, one per item; none for lines a
+// caller stated), mode, recorded, rate, callerRate, breakdown, discount,
+// shipping, order }.
+function settleInvoiceTax(input) {
+  var decimals = input.breakdown && input.breakdown.taxDecimals === 0 ? 0 : 2;
+  var factor = decimals === 0 ? 1 : 100;
+  var toUnits = function (amount) { return Math.round((Number(amount) || 0) * factor); };
+  var claimed = [];
+  var lines = [];
+  var lineRates = [];
+  var storedIncluded = [];
+  var recordedShares = input.recorded;
+  var recordedLineTaxes = [];
+  for (var i = 0; i < input.items.length; i++) {
+    var item = input.items[i];
+    var record = input.callerRate ? null : input.records[i] || null;
+    var match = input.breakdown ? claimBreakdownLine(input.breakdown, claimed, item) : null;
+    var recordedRate = record ? recordedAmount(record.tax_rate) : null;
+    var rate = input.callerRate
+      ? input.rate
+      : recordedRate !== null && recordedRate >= 0
+      ? recordedRate
+      : match
+      ? Number(match.taxRate)
+      : input.breakdown
+      ? Number(input.breakdown.taxRate)
+      : input.rate;
+    if (!isFinite(rate) || rate < 0) rate = 0;
+    var included = match
+      ? match.taxIncluded === true
+      : input.breakdown
+      ? input.breakdown.taxIncluded === true
+      : input.mode === 'included';
+    var paidTotal = record ? recordedAmount(record.total_price_paid) : null;
+    var shown = paidTotal;
+    if (shown === null) {
+      shown = !included && input.mode === 'shown' && rate > 0
+        ? Math.round(__txShownUnit(item.unitPrice, rate, false, 'shown', decimals).unit * item.quantity * factor) / factor
+        : item.totalPrice;
+    }
+    var share = record ? recordedAmount(record.order_discount_share) : null;
+    if (share === null) recordedShares = false;
+    recordedLineTaxes.push(record ? recordedAmount(record.tax_amount) : null);
+    lineRates.push(rate);
+    storedIncluded.push(included);
+    lines.push({
+      shown: shown,
+      rate: rate,
+      // Whether the price the buyer saw holds this tax.
+      included: input.mode === 'checkout' ? included : true,
+      discount: share || 0,
+    });
+  }
+
+  var goodsShownUnits = 0;
+  for (var g = 0; g < lines.length; g++) goodsShownUnits += toUnits(lines[g].shown);
+  var discountUnits = Math.max(0, toUnits(input.discount));
+  var goodsDiscountUnits = Math.min(discountUnits, goodsShownUnits);
+  // A discount larger than the goods takes the rest off the delivery.
+  var shippingUnits = Math.max(0, toUnits(input.shipping) - (discountUnits - goodsDiscountUnits));
+  if (!recordedShares) {
+    for (var s = 0; s < lines.length; s++) lines[s].discount = 0;
+  }
+  var settled = __txSettle({
+    lines: lines,
+    goodsDiscount: goodsDiscountUnits / factor,
+    shipping: null,
+    decimals: decimals,
+  });
+
+  var lineTaxUnits = settled.lineTaxes.map(toUnits);
+  if (input.recorded && recordedLineTaxes.every(function (tax) { return tax !== null; })) {
+    lineTaxUnits = recordedLineTaxes.map(toUnits);
+  }
+  var shippingTaxUnits = input.recorded
+    ? Math.min(shippingUnits, Math.max(0, toUnits(recordedAmount(input.order.shipping_tax_amount))))
+    : 0;
+  var recordedTaxTotal = input.recorded ? recordedAmount(input.order.tax_total) : null;
+  var taxUnits = 0;
+  if (recordedTaxTotal !== null) {
+    taxUnits = Math.max(0, toUnits(recordedTaxTotal));
+  } else {
+    for (var t = 0; t < lineTaxUnits.length; t++) taxUnits += lineTaxUnits[t];
+    taxUnits += shippingTaxUnits;
+  }
+  // The tax already inside the shown goods prices: all of the goods tax in
+  // the \`included\` and \`shown\` modes, the regional included lines' only in
+  // \`checkout\`.
+  var includedGoodsTaxUnits = 0;
+  if (input.mode === 'checkout') {
+    for (var c = 0; c < lines.length; c++) {
+      if (lines[c].included) includedGoodsTaxUnits += lineTaxUnits[c];
+    }
+  } else {
+    includedGoodsTaxUnits = Math.max(0, taxUnits - shippingTaxUnits);
+  }
+  var afterUnits = Math.max(0, toUnits(settled.goodsAfterDiscount) - includedGoodsTaxUnits);
+  var subtotalUnits = goodsDiscountUnits > 0 ? Math.max(toUnits(settled.goodsNet), afterUnits) : afterUnits;
+  // Delivery prints net: in \`checkout\` it was charged before its tax, in the
+  // other modes its tax is inside it (none on an order placed before delivery
+  // could be taxed).
+  var shippingNetUnits = input.mode === 'checkout' ? shippingUnits : shippingUnits - shippingTaxUnits;
+
+  var uniformRate = lineRates.length > 0 && lineRates.every(function (r) { return r === lineRates[0]; })
+    ? lineRates[0]
+    : null;
+  return {
+    subtotal: subtotalUnits / factor,
+    discount: (subtotalUnits - afterUnits) / factor,
+    subtotalAfterDiscount: afterUnits / factor,
+    taxAmount: taxUnits / factor,
+    shippingNet: shippingNetUnits / factor,
+    total: (afterUnits + taxUnits + shippingNetUnits) / factor,
+    lineTaxes: lineTaxUnits.map(function (units) { return units / factor; }),
+    lineRates: lineRates,
+    lineIncluded: storedIncluded,
+    uniformRate: uniformRate,
+  };
+}
+
 // Everything an invoice is made of: the order it bills, and whatever the
 // caller states over it — any body.* field the caller provides wins, the
 // hydrated order fills the gaps. Returns null when there is not a single line
@@ -380,69 +560,99 @@ function assembleInvoiceData(body, hydratedOrder, hydratedItems) {
   if (!(voucherDiscountAmount > 0)) { voucherDiscountAmount = 0; }
   var voucherCode = String(body.voucherCode || orderShippingSource.voucher_code || '').trim();
 
-  var taxRate = body.taxRate != null ? Number(body.taxRate) : DEFAULT_TAX_RATE;
-  var subtotal;
-  var taxAmount = 0;
-  var taxableAmount;
-  if (taxRate > 0 && TAX_INCLUDED_IN_PRICE) {
-    // Prices already include VAT — extract net subtotal and tax out of the gross sum.
-    taxableAmount = grossLineSum - discountAmount;
-    var netAmount = taxableAmount / (1 + taxRate / 100);
-    taxAmount = taxableAmount - netAmount;
-    subtotal = netAmount;
-  } else {
-    subtotal = grossLineSum;
-    taxableAmount = subtotal - discountAmount;
-    if (taxRate > 0) {
-      taxAmount = taxableAmount * (taxRate / 100);
-    }
-  }
-  var goodsTotal = TAX_INCLUDED_IN_PRICE
-    ? (grossLineSum - discountAmount)
-    : (taxableAmount + taxAmount);
-
   // Delivery fee the buyer was charged. Read from the order (or handed in by
   // a caller that assembled the invoice itself) rather than re-derived from
   // the merchant's CURRENT delivery settings — the order is a historical
-  // record and its settings may have changed since.
-  //
-  // It is added to the total but NOT into \`subtotal\` / \`taxAmount\`: those two
-  // describe the GOODS, which is what \`teleport_invoice_items\` holds and what
-  // the VAT breakdown is computed from. The storefront charges the configured
-  // delivery price verbatim (\`computeShippingMeta\` never taxes it), so the
-  // invoice must not tax it either — otherwise the invoice total stops
-  // matching \`teleport_orders.total_amount\`, i.e. the amount actually taken.
-  // 0 for pickup orders, free-delivery orders, and orders placed before the
-  // column existed.
+  // record and its settings may have changed since. 0 for pickup orders,
+  // free-delivery orders, and orders placed before the column existed.
   var shippingAmount = Number(
     body.shippingAmount != null ? body.shippingAmount : (orderShippingSource.shipping_amount || 0)
   );
   if (!isFinite(shippingAmount) || shippingAmount < 0) {
     shippingAmount = 0;
   }
-  var total = goodsTotal + shippingAmount;
 
-  // An order priced by region records the rate each line was charged at, so
-  // its invoice is computed from that record instead of the store default.
-  // A caller that states its own \`taxRate\` keeps the single-rate path.
+  // Tax, after discounts, and the rows that print it — always in NET terms:
+  // Subtotal (before discounts), Discount, Subtotal after discounts, Tax,
+  // Delivery (net of any tax inside it), Total. See settleInvoiceTax.
+  //
+  // A caller that states its own \`taxRate\` keeps the single-rate rule. An
+  // order that recorded how it was taxed (\`tax_mode\`) is printed from the
+  // record. An order priced by region before that record existed is computed
+  // from the rates it was charged at (\`tax_breakdown\`), as it always was.
+  var taxRate = body.taxRate != null ? Number(body.taxRate) : DEFAULT_TAX_RATE;
+  if (!isFinite(taxRate) || taxRate < 0) { taxRate = 0; }
   var taxIncludedInPrice = TAX_INCLUDED_IN_PRICE;
+  var orderTaxMode = body.taxRate == null ? recordedTaxMode(orderShippingSource.tax_mode) : '';
   var regionalTaxBreakdown = body.taxRate == null
     ? parseOrderTaxBreakdown(orderShippingSource.tax_breakdown)
     : null;
-  if (regionalTaxBreakdown) {
+  var invoiceTax;
+  if (regionalTaxBreakdown && !orderTaxMode) {
     var regionalTax = resolveRegionalInvoiceTax(regionalTaxBreakdown, items, discountAmount, shippingAmount);
     taxRate = regionalTax.taxRate;
     taxIncludedInPrice = regionalTax.taxIncluded;
-    subtotal = regionalTax.subtotal;
-    taxAmount = regionalTax.taxAmount;
-    shippingAmount = regionalTax.shippingNet;
-    total = regionalTax.total;
+    // The goods net after the discount is what this order's invoice always
+    // printed as its Subtotal; the Subtotal row is now the net BEFORE it.
+    var regionalAfter = Math.round(regionalTax.subtotal * 100) / 100;
+    var regionalBefore = discountAmount > 0
+      ? Math.max(Math.round(regionalTax.goodsNet * 100) / 100, regionalAfter)
+      : regionalAfter;
+    invoiceTax = {
+      subtotal: regionalBefore,
+      discount: Math.round((regionalBefore - regionalAfter) * 100) / 100,
+      subtotalAfterDiscount: regionalAfter,
+      taxAmount: regionalTax.taxAmount,
+      shippingNet: regionalTax.shippingNet,
+      total: regionalTax.total,
+    };
     for (var ti = 0; ti < items.length; ti++) {
       items[ti].taxRate = regionalTax.itemTax[ti].rate;
       items[ti].taxIncluded = regionalTax.itemTax[ti].included;
       items[ti].taxAmount = regionalTax.itemTax[ti].amount;
     }
+  } else {
+    invoiceTax = settleInvoiceTax({
+      items: items,
+      records: callerSuppliedItems ? [] : hydratedItems,
+      mode: orderTaxMode || (TAX_INCLUDED_IN_PRICE ? 'included' : 'shown'),
+      recorded: !!orderTaxMode,
+      rate: taxRate,
+      callerRate: body.taxRate != null,
+      breakdown: regionalTaxBreakdown,
+      discount: discountAmount,
+      shipping: shippingAmount,
+      order: orderShippingSource,
+    });
+    if (orderTaxMode) {
+      taxIncludedInPrice = orderTaxMode === 'included';
+    }
+    if (body.taxRate == null && invoiceTax.uniformRate !== null) {
+      taxRate = invoiceTax.uniformRate;
+    }
+    for (var li = 0; li < items.length; li++) {
+      // The rate the line was charged at, whether its stored price holds it,
+      // and its tax after its share of the discounts: the VAT column, which
+      // adds up to the Tax row.
+      items[li].taxRate = invoiceTax.lineRates[li];
+      items[li].taxIncluded = invoiceTax.lineIncluded[li];
+      items[li].taxAmount = invoiceTax.lineTaxes[li];
+    }
   }
+  var subtotal = invoiceTax.subtotal;
+  var subtotalAfterDiscount = invoiceTax.subtotalAfterDiscount;
+  var taxAmount = invoiceTax.taxAmount;
+  shippingAmount = invoiceTax.shippingNet;
+  var total = invoiceTax.total;
+
+  // The discount in the same net terms as the rows around it, split the way
+  // the order split it (the voucher under its code, the automatic rules on
+  // their own line).
+  var discountNetScale = discountAmount > 0 ? invoiceTax.discount / discountAmount : 0;
+  var voucherDiscountNet = Math.round(voucherDiscountAmount * discountNetScale * 100) / 100;
+  var automaticDiscountNet = Math.abs(voucherDiscountAmount + automaticDiscountAmount - discountAmount) < 0.005
+    ? Math.round((invoiceTax.discount - voucherDiscountNet) * 100) / 100
+    : Math.round(automaticDiscountAmount * discountNetScale * 100) / 100;
 
   // Cross-check against the amount the order was actually placed for. The
   // invoice is built from line items, the order carries the charged total,
@@ -580,16 +790,22 @@ function assembleInvoiceData(body, hydratedOrder, hydratedItems) {
     // a net (added on top) or a gross (included in price) value, and
     // the line-item table renders blank cells.
     taxIncludedInPrice: taxIncludedInPrice,
-    // The whole discount (vouchers and automatic rules), already subtracted
-    // from \`total\`, plus how it splits and the code it came from — so the
-    // template can print "Discount (SAVE20)" and gate the row on \`hasDiscount\`.
-    discountAmount: Math.round(discountAmount * 100) / 100,
+    // The whole discount (vouchers and automatic rules) in net terms, already
+    // subtracted from \`total\`, plus how it splits and the code it came from —
+    // so the template can print "Discount (SAVE20)" and gate the row on
+    // \`hasDiscount\`.
+    discountAmount: Math.round(invoiceTax.discount * 100) / 100,
     voucherCode: voucherCode,
-    voucherDiscountAmount: Math.round(voucherDiscountAmount * 100) / 100,
-    automaticDiscountAmount: Math.round(automaticDiscountAmount * 100) / 100,
+    voucherDiscountAmount: voucherDiscountNet,
+    automaticDiscountAmount: automaticDiscountNet,
     hasDiscount: discountAmount > 0,
-    // Delivery fee, surfaced so the PDF/HTML renderer can print its own line
-    // and the merchant's template can bind \`invoice.shippingAmount\`.
+    // The goods net after the discounts: \`subtotal\` − \`discountAmount\`, the
+    // row printed between the discount and the tax when there is a discount.
+    subtotalAfterDiscount: Math.round(subtotalAfterDiscount * 100) / 100,
+    hasSubtotalAfterDiscount: discountAmount > 0,
+    // Delivery fee, net of any tax inside it (that tax is in \`taxAmount\`),
+    // surfaced so the PDF/HTML renderer can print its own line and the
+    // merchant's template can bind \`invoice.shippingAmount\`.
     shippingAmount: Math.round(shippingAmount * 100) / 100,
     total: roundedTotal,
     // The gift-card tender and what is left to pay after it.

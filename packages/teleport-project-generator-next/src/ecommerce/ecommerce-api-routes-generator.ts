@@ -1,5 +1,5 @@
 import { UIDLEcommerceSettings, UIDLInvoiceSettings } from '@teleporthq/teleport-types'
-import { EmailDate, ProductOptions, StorefrontTax } from '@teleporthq/teleport-shared'
+import { EmailDate, ProductOptions, StorefrontTax, StoreTax } from '@teleporthq/teleport-shared'
 
 // A store setting pasted into a route's source as a number: a number, or the
 // fallback when the saved value is not one (text never becomes code).
@@ -589,10 +589,24 @@ export const generateOrderNotificationApiRoute = (
   // the line's own record where checkout wrote one, else the price grossed at
   // the rate the order recorded for it (or the store default), exactly like the
   // workflow-sent twin (`buildOrderEmailPayloadScript` in the editor).
+  //
+  // The default is the store rate itself, not the rate shown on screen: a
+  // store that adds its tax at checkout shows 0, yet an order placed before,
+  // while its prices showed their tax, was charged the rate. Prices that
+  // include their tax add nothing. An order placed at checkout lists its lines
+  // before tax (`shownNet` below).
+  const storeTax = StoreTax.resolveStoreTax(invoiceSettings)
   const storefrontTaxHelper =
     StorefrontTax.generateStorefrontTaxHelperCode(
-      StorefrontTax.resolveStorefrontTaxRate(invoiceSettings)
-    ) + StorefrontTax.generateOrderLineTaxHelperCode()
+      storeTax.mode === 'included' ? 0 : storeTax.rate
+    ) +
+    StorefrontTax.generateOrderLineTaxHelperCode() +
+    `
+${StoreTax.generateStoreTaxHelperCode()}
+
+// The store's tax (Settings → Taxes), for an order that recorded none.
+var STORE_TAX_SETTINGS = ${JSON.stringify({ rate: storeTax.rate, mode: storeTax.mode })};
+`
   if (!config || !config.provider) {
     return `export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -721,10 +735,33 @@ async function loadOrderLines(orderId) {
     return { items: [], taxBreakdown: null }
   }
 }
+
+// The order's own record — its summary figures and how it was taxed — read
+// whole through to_jsonb, so a column an older store lacks is simply absent.
+// Loaded whoever sent the lines: the order row exists before its lines do.
+// Never throws: without it the summary tokens are worked out from the lines.
+const ORDER_RECORD_QUERY = 'SELECT to_jsonb(o) AS record FROM teleport_orders o WHERE o.id::text = $1 LIMIT 1'
+
+async function loadOrderRecord(orderId) {
+  if (!orderId) return null
+  try {
+    const result = await db.query(ORDER_RECORD_QUERY, [String(orderId)])
+    const raw = result && result.rows && result.rows[0] ? result.rows[0].record : null
+    const record = typeof raw === 'string' ? JSON.parse(raw) : raw
+    return record && typeof record === 'object' ? record : null
+  } catch (err) {
+    console.error('[order-notification] could not load the order: ' + (err && err.message ? err.message : String(err)))
+    return null
+  }
+}
 `
     : `
 async function loadOrderLines() {
   return { items: [], taxBreakdown: null }
+}
+
+async function loadOrderRecord() {
+  return null
 }
 `
 
@@ -759,9 +796,12 @@ function hasPaidRecord(item) {
 // camelCase fields drive the {{itemsList}} <ul>, the snake_case ones a builder
 // template's row block. A derived line total is the GROSS UNIT times the
 // quantity, so the two figures on a row multiply out exactly.
-function grossOrderItems(items, taxBreakdown) {
+//
+// \`shownNet\`: the order was placed with its tax added at checkout, so a line
+// that recorded no paid price is listed at its stored price, before tax.
+function grossOrderItems(items, taxBreakdown, shownNet) {
   if (!Array.isArray(items)) return []
-  if (STOREFRONT_TAX_RATE <= 0 && !parseOrderLineTaxBreakdown(taxBreakdown) && !items.some(hasPaidRecord)) {
+  if ((shownNet || STOREFRONT_TAX_RATE <= 0) && !parseOrderLineTaxBreakdown(taxBreakdown) && !items.some(hasPaidRecord)) {
     return items
   }
   return items.map(function (item) {
@@ -775,7 +815,7 @@ function grossOrderItems(items, taxBreakdown) {
           ? row.unit_price
           : row.price
       ) || 0
-    var tax = orderLineTaxOf(taxBreakdown, row.product_id, row.variant_id, row.tax_rate, row.tax_included)
+    var tax = shownNet ? null : orderLineTaxOf(taxBreakdown, row.product_id, row.variant_id, row.tax_rate, row.tax_included)
     var grossUnit = paidAmountAt(row.unit_price_paid, netUnit, tax)
     var recordedTotal = row.total_price_paid == null || row.total_price_paid === '' ? NaN : Number(row.total_price_paid)
     var grossTotal = isFinite(recordedTotal) ? recordedTotal : Math.round(grossUnit * qty * 100) / 100
@@ -786,6 +826,71 @@ function grossOrderItems(items, taxBreakdown) {
     row.line_total = grossTotal.toFixed(2)
     return row
   })
+}
+
+// A money column as recorded, or null where it is absent or NULL.
+function recordedMoney(value) {
+  if (value == null || value === '') return null
+  var n = Number(value)
+  return isFinite(n) ? n : null
+}
+
+// What one listed line came to, as this email lists it.
+function lineShownTotal(item) {
+  var row = item || {}
+  var total = recordedMoney(row.totalPrice != null ? row.totalPrice : row.line_total)
+  if (total !== null) return total
+  var unit = recordedMoney(row.unitPrice != null ? row.unitPrice : row.price != null ? row.price : row.unit_price) || 0
+  return Math.round(unit * (Number(row.quantity) || 1) * 100) / 100
+}
+
+// The tax of an order that recorded no \`tax_total\` (placed before checkout
+// recorded it): worked out AFTER its discount with the store rule, over the
+// lines as listed — prices that hold their tax, unless the order was placed
+// with its tax added at checkout. The \`tax_amount\` an older checkout stored
+// ignored the discount. The delivery's tax is the one its regional record kept.
+function derivedOrderTax(order, items, taxBreakdown, discount, shownNet) {
+  var parsed = parseOrderLineTaxBreakdown(taxBreakdown)
+  var lines = items.map(function (item) {
+    var row = item || {}
+    var tax = orderLineTaxOf(taxBreakdown, row.product_id, row.variant_id, row.tax_rate, row.tax_included)
+    var unrecorded = recordedMoney(row.tax_rate) === null && !parsed
+    return {
+      shown: lineShownTotal(row),
+      rate: unrecorded ? STORE_TAX_SETTINGS.rate : tax.rate,
+      included: shownNet ? tax.included : true,
+      discount: 0,
+    }
+  })
+  var settled = __txSettle({
+    lines: lines,
+    goodsDiscount: discount,
+    shipping: null,
+    decimals: orderLineTaxDecimals(parsed),
+  })
+  return settled.taxTotal + Math.max(0, recordedMoney(order.shipping_tax_amount) || 0)
+}
+
+// The order's summary as merge tokens, in the terms its order page shows it:
+// {{subtotal}} the lines as listed, before discounts; {{discountAmount}};
+// {{shippingAmount}} as charged; {{taxAmount}} every tax in the order after
+// discounts, included in the prices or added — what checkout recorded
+// (\`tax_total\`), else worked out from the lines.
+function orderMoneyTokens(record, items, taxBreakdown, shownNet) {
+  var order = record || {}
+  var list = Array.isArray(items) ? items : []
+  var subtotal = 0
+  for (var i = 0; i < list.length; i++) subtotal += lineShownTotal(list[i])
+  var discount = Math.max(0, recordedMoney(order.discount_amount) || 0)
+  var shipping = Math.max(0, recordedMoney(order.shipping_amount) || 0)
+  var tax = recordedMoney(order.tax_total)
+  if (tax === null) tax = derivedOrderTax(order, list, taxBreakdown, discount, shownNet)
+  return {
+    subtotal: (Math.round(subtotal * 100) / 100).toFixed(2),
+    discountAmount: discount.toFixed(2),
+    taxAmount: (Math.round(Math.max(0, tax) * 100) / 100).toFixed(2),
+    shippingAmount: shipping.toFixed(2),
+  }
 }
 
 // The product options each line was bought with, as both renderers read them:
@@ -860,13 +965,19 @@ ${STORE_SERVER_CALLER_CHECK}
     // HERE, once, whichever way they arrived: from the line's record, else at
     // the order's recorded rates (sent by the caller, or read with the lines).
     const loadedLines = callerItems ? null : await loadOrderLines(orderId)
+    // How the order was taxed, and its summary figures. An order that recorded
+    // no price mode was placed while prices showed their tax, or included it.
+    const orderRecord = await loadOrderRecord(orderId)
+    const shownNet = orderRecord
+      ? orderRecord.tax_mode === 'checkout'
+      : STORE_TAX_SETTINGS.mode === 'checkout'
+    const lineTaxBreakdown =
+      taxBreakdown || (loadedLines ? loadedLines.taxBreakdown : null) || (orderRecord ? orderRecord.tax_breakdown || null : null)
     const itemsArr = withOrderLineConfiguration(
-      grossOrderItems(
-        callerItems || loadedLines.items,
-        taxBreakdown || (loadedLines ? loadedLines.taxBreakdown : null)
-      ),
+      grossOrderItems(callerItems || loadedLines.items, lineTaxBreakdown, shownNet),
       !callerItems
     )
+    const money = orderMoneyTokens(orderRecord, itemsArr, lineTaxBreakdown, shownNet)
     const itemsCount = itemsArr.reduce(function(sum, it) {
       var q = Number(it && it.quantity) || 1
       return sum + q
@@ -948,6 +1059,10 @@ ${STORE_SERVER_CALLER_CHECK}
       customerName: customerName || '',
       customerEmail: customerEmail || '',
       totalAmount: typeof totalAmount === 'number' ? totalAmount.toFixed(2) : (totalAmount || '0.00'),
+      subtotal: money.subtotal,
+      discountAmount: money.discountAmount,
+      taxAmount: money.taxAmount,
+      shippingAmount: money.shippingAmount,
       currency: currency || '',
       paymentMethod: paymentMethod || '',
       fulfillmentMethod: fulfillmentMethod || '',

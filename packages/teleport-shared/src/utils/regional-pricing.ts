@@ -21,6 +21,11 @@
  *    default: `goodsTax` is only the tax ADDED on top. A region whose prices
  *    already include tax contributes to the breakdown, never to the total.
  *  - Shipping tax, when a region charges it, is folded into the shipping amount.
+ *    A country no tax row speaks for pays it only when the store taxes the
+ *    delivery fee (`taxDelivery`); a row keeps its own flag.
+ *  - The `…Gross` figures always carry the tax; the `…Shown` figures are what
+ *    the shopper reads, which in the store's `checkout` mode (`taxMode`)
+ *    leave out the tax the checkout adds as its own row.
  *  - Tax follows the checkout address for every order. Fulfilment only decides
  *    shipping: a store-pickup order never pays it, and is never refused for an
  *    address no zone covers.
@@ -295,6 +300,15 @@ var __rpGrossAmount = function (amount, rate, included, decimals) {
   return !included && rate > 0 ? __rpRound(base * (1 + rate / 100), decimals) : base;
 };
 
+// The unit price a shopper sees (teleport-gui's \`shownUnitPrice\`): a price
+// that includes its tax as it is; an added-tax price before tax in the store's
+// \`checkout\` mode, and with its tax added otherwise.
+var __rpShownUnit = function (price, rate, included, mode, decimals) {
+  if (included) return { unit: price, included: true };
+  if (mode === 'checkout') return { unit: price, included: false };
+  return { unit: rate > 0 ? __rpRound(price * (1 + rate / 100), decimals) : price, included: true };
+};
+
 var __rpSafeRate = function (rate) {
   var n = __rpNumber(rate);
   return n === null || n < 0 ? 0 : n;
@@ -348,7 +362,9 @@ var __rpByPrice = function (a, b) {
  *   config        normalized rows (__rpNormalizeConfig)
  *   store         { deliveryEnabled, storePickupEnabled, deliveryPrice,
  *                   freeDeliveryEnabled, freeDeliveryThreshold,
- *                   defaultTaxRate, defaultTaxIncluded }
+ *                   defaultTaxRate, defaultTaxIncluded,
+ *                   taxMode ('included' | 'shown' | 'checkout', absent = 'shown'),
+ *                   taxDelivery (absent = false) }
  *   items         cart lines (raw)
  *   destination   { countryCode, countryName, region } or null
  *   fulfillment   'delivery' | 'pickup'
@@ -371,6 +387,8 @@ var __rpQuote = function (input) {
     : null;
   var defaultRate = __rpSafeRate(store.defaultTaxRate);
   var defaultIncluded = store.defaultTaxIncluded === true;
+  var taxMode = store.taxMode === 'checkout' || store.taxMode === 'included' ? store.taxMode : 'shown';
+  var taxDelivery = store.taxDelivery === true;
   var taxRates = __rpRows(config.taxRates);
   var zones = __rpRows(config.zones);
   var taxRegional = taxRates.length > 0;
@@ -385,6 +403,7 @@ var __rpQuote = function (input) {
   var buckets = [];
   var goodsNet = 0;
   var goodsGross = 0;
+  var goodsShown = 0;
   var weightKg = 0;
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i];
@@ -397,8 +416,11 @@ var __rpQuote = function (input) {
     var lineTax = included
       ? (rate > 0 ? lineGross - lineGross / (1 + rate / 100) : 0)
       : lineGross - lineNet;
+    var shown = __rpShownUnit(line.price, rate, included, taxMode, taxDecimals);
+    var lineShown = __rpRound(shown.unit * line.quantity, taxDecimals);
     goodsNet += lineNet;
     goodsGross += lineGross;
+    goodsShown += lineShown;
     weightKg += line.weightKg * line.quantity;
     outLines.push({
       key: line.key,
@@ -407,7 +429,10 @@ var __rpQuote = function (input) {
       unitGross: unitGross,
       lineGross: lineGross,
       taxRate: rate,
-      taxIncluded: included
+      taxIncluded: included,
+      unitShown: shown.unit,
+      lineShown: lineShown,
+      shownIncluded: shown.included
     });
     var bucket = null;
     for (var b = 0; b < buckets.length; b++) {
@@ -422,6 +447,7 @@ var __rpQuote = function (input) {
   }
   goodsNet = __rpRound(goodsNet, 2);
   goodsGross = __rpRound(goodsGross, taxDecimals);
+  goodsShown = __rpRound(goodsShown, taxDecimals);
   var goodsTax = __rpRound(goodsGross - goodsNet, taxDecimals);
   if (goodsTax < 0) goodsTax = 0;
   var breakdown = [];
@@ -440,8 +466,9 @@ var __rpQuote = function (input) {
   var taxIncluded = standardRow ? __rpRowIncluded(standardRow, defaultIncluded) : defaultIncluded;
 
   // Compared on the cent-rounded goods total, so a sum that drifted to
-  // 49.999999 still meets a threshold of 50.
-  var basisPrice = __rpRound(goodsGross, 2);
+  // 49.999999 still meets a threshold of 50. In 'checkout' mode the shopper
+  // reads prices before tax, so thresholds and rate ranges compare that figure.
+  var basisPrice = __rpRound(taxMode === 'checkout' ? goodsShown : goodsGross, 2);
   var status = 'ok';
   var zone = null;
   var options = [];
@@ -506,8 +533,12 @@ var __rpQuote = function (input) {
 
   var thresholdReached = status === 'ok' && threshold !== null && basisPrice >= threshold;
   var shippingNet = status === 'ok' && !thresholdReached ? shippingBase : 0;
-  var shippingTaxRow = standardRow && standardRow.taxShipping ? standardRow : null;
-  var shipping = __rpShippingTax(shippingNet, shippingTaxRow ? taxRate : 0, taxIncluded, moneyDecimals);
+  // No row for the country: \`taxRate\` is the store rate, taxed only when the
+  // store taxes its delivery fee.
+  var shippingTaxed = standardRow ? standardRow.taxShipping : taxDelivery;
+  var shippingTaxRate = shippingTaxed ? taxRate : 0;
+  var shipping = __rpShippingTax(shippingNet, shippingTaxRate, taxIncluded, moneyDecimals);
+  var shippingShown = taxMode === 'checkout' && !taxIncluded ? shippingNet : shipping.gross;
 
   var outOptions = [];
   for (var p = 0; p < options.length; p++) {
@@ -520,7 +551,7 @@ var __rpQuote = function (input) {
       // What choosing this option adds to the order — the figure to print beside it.
       gross: optionFree
         ? 0
-        : __rpShippingTax(options[p].price, shippingTaxRow ? taxRate : 0, taxIncluded, moneyDecimals).gross,
+        : __rpShippingTax(options[p].price, shippingTaxRate, taxIncluded, moneyDecimals).gross,
       isFree: optionFree
     });
   }
@@ -536,6 +567,8 @@ var __rpQuote = function (input) {
     goodsNet: goodsNet,
     goodsTax: goodsTax,
     goodsGross: goodsGross,
+    goodsShown: goodsShown,
+    taxAddedAtCheckout: taxMode === 'checkout',
     taxRate: taxRate,
     taxIncluded: taxIncluded,
     breakdown: breakdown,
@@ -553,6 +586,7 @@ var __rpQuote = function (input) {
     shippingNet: shippingNet,
     shippingTax: shipping.tax,
     shippingGross: shipping.gross,
+    shippingShown: shippingShown,
     codAvailable: codAvailable,
     // Goods are rounded to \`taxDecimals\`, so the total is too: a zero-decimal
     // store with no regional tax rows keeps cent-precise goods, as before.

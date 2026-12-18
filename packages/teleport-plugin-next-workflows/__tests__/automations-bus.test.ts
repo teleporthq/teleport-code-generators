@@ -1450,6 +1450,35 @@ describe('in-app event bus — dispatcher', () => {
     ])
   })
 
+  it("reads the order's tax after discounts where checkout recorded it", async () => {
+    const hydrateFor = async (order: Row) => {
+      const db = new FakeDatabase()
+      seedOrderPaid(db)
+      Object.assign(db.orders[0], order)
+      const app = createApp(files, db)
+      const hydrateOrder = (
+        app('lib/automations/hydrate/order.js') as {
+          hydrate: (client: unknown, row: Row, payload: Row, context: Row) => Promise<Row>
+        }
+      ).hydrate
+      const client = { query: async (sql: string, values: unknown[]) => db.query(sql, values) }
+      const blocks = await withEnv(ENV, () =>
+        hydrateOrder(client, db.events[0] as never, {}, { baseUrl: 'https://shop.test' })
+      )
+      return blocks.order as Row
+    }
+    // Every tax in the order, included in the prices or added: 7.20 after the
+    // discount, not the 8.00 the lines carried before it.
+    expect(
+      await hydrateFor({ tax_mode: 'included', tax_amount: '0', tax_total: '7.20' })
+    ).toMatchObject({
+      tax: 7.2,
+      total: 53.2,
+    })
+    // An order placed before the record keeps the figure it stored.
+    expect(await hydrateFor({})).toMatchObject({ tax: 8 })
+  })
+
   it('never runs an (event, automation) pair twice: a delivered or running pair is a no-op', async () => {
     const db = new FakeDatabase()
     seedOrderPaid(db)

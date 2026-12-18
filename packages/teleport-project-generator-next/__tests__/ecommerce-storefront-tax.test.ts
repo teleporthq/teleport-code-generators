@@ -249,7 +249,14 @@ describe('EcommerceProvider — where the tax is (and is not) applied', () => {
   it('mirrors the rate into workflow_cart_settings for the standalone handlers', () => {
     // cart-get-total runs outside React and charges the buyer; localStorage is
     // the only channel it shares with this provider.
-    expect(taxed()).toContain('taxConfig: { storefrontTaxRate: STOREFRONT_TAX_RATE }')
+    // `rate`, `mode` and `delivery` let it settle the tax the way this
+    // provider's summary does, in every mode.
+    expect(taxed()).toContain(`taxConfig: {
+            storefrontTaxRate: STOREFRONT_TAX_RATE,
+            rate: STORE_TAX.rate,
+            mode: STORE_TAX.mode,
+            delivery: STORE_TAX.delivery,
+          },`)
   })
 
   it('does not tax enrichCartItems, which rewrites the STORED net price', () => {

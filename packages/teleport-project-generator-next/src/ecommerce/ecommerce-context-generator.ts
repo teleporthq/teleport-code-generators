@@ -4,6 +4,7 @@ import {
   CartLinePricing,
   ProductDiscounts,
   ProductOptions,
+  StoreTax,
   StorefrontTax,
 } from '@teleporthq/teleport-shared'
 import { buildWorkflowEcommerceSettingsPayload } from './ecommerce-api-routes-generator'
@@ -466,6 +467,13 @@ export const generateEcommerceContextFileContent = (
   // `taxIncludedInPrice` as "added on top", matching every other legacy-document
   // coercion of that field.
   const storefrontTaxRate = resolveStorefrontTaxRate(invoiceSettings)
+  // The whole store tax (Settings → Taxes) the summary settles with: the store
+  // rate, how prices show it and whether delivery is taxed.
+  const storeTaxJson = JSON.stringify({
+    rate: pricingSettings.taxConfig.rate,
+    mode: pricingSettings.taxConfig.mode,
+    delivery: pricingSettings.taxConfig.delivery,
+  })
 
   // Shipping zones + tax jurisdictions. Null for a store without the feature,
   // which then gets none of the fragments below and prices exactly as before.
@@ -968,14 +976,16 @@ if (typeof window !== 'undefined') {
       digitalOnly ? digitalOnlyShippingMeta(regionalQuote.goodsGross) : regionalShippingMeta(regionalQuote),
     [regionalQuote, digitalOnly]
   )
-  const cartGoodsTotal = regionalQuote.goodsGross
+  const cartGoodsTotal = regionalGoodsShown(regionalQuote)
 `
     : `  const shippingMeta = useMemo(
     () =>
-      computeShippingMeta(
-        cartMeta.total,
-        digitalOnly ? null : settings.Delivery,
-        settings.deliveryEnabled === true
+      storeTaxShippingMeta(
+        computeShippingMeta(
+          cartMeta.total,
+          digitalOnly ? null : settings.Delivery,
+          settings.deliveryEnabled === true
+        )
       ),
     [cartMeta.total, settings.Delivery, settings.deliveryEnabled, digitalOnly]
   )
@@ -991,6 +1001,19 @@ if (typeof window !== 'undefined') {
     engineEnabled: discountEngine !== null,
   })
   const giftCardMetaCode = generateGiftCardMetaCode(giftCards !== null)
+  // What the tax settlement reads: each line as shown, at the rate it is
+  // taxed and whether the shown price contains that tax — the quote's per-line
+  // answer on a regional store, the store's own rate everywhere else — and
+  // the delivery fee the same way.
+  const taxLinesExpression = regional
+    ? 'regionalTaxLines(regionalQuote, cartItems)'
+    : 'storeTaxLines(cartItems)'
+  const taxLinesDeps = regional ? 'cartItems, regionalQuote' : 'cartItems'
+  const taxShippingExpression = regional
+    ? 'regionalTaxShipping(regionalQuote, effectiveShippingPrice)'
+    : 'storeTaxShipping(effectiveShippingPrice)'
+  const taxShippingDeps = regional ? ', regionalQuote' : ''
+  const taxDecimalsExpression = regional ? 'regionalQuote.taxDecimals' : '2'
   // The product options a line was bought with, as the cart's line surfaces
   // bind them: the short label, the uploaded files (https links only), whether
   // the line carries options, and whether they changed since it was added.
@@ -1184,6 +1207,75 @@ function computeCartMeta(items) {
     itemCount += cartItemQuantity(items[i])
   }
   return { total: roundMoney(total), itemCount }
+}
+
+${StoreTax.generateStoreTaxHelperCode()}
+
+// The store's tax (Settings → Taxes), baked at export: the store rate, how
+// prices show it ('included' | 'shown' | 'checkout') and whether the delivery
+// fee is taxed. \`STOREFRONT_TAX_RATE\` is the part of it a price shows, so
+// \`applyStorefrontTax\` is \`__txShownUnit\` at the store rate in this mode.
+const STORE_TAX = ${storeTaxJson}
+
+// Each cart line as the tax settlement reads it: its shown total at the store
+// rate, the tax inside it unless prices are shown before tax ('checkout').
+function storeTaxLines(items) {
+  const included = STORE_TAX.mode !== 'checkout'
+  return items.map(function (item) {
+    return { shown: cartItemLineTotal(item), rate: STORE_TAX.rate, included: included }
+  })
+}
+
+// The delivery fee as the tax settlement reads it: taxed at the store rate when
+// the store taxes delivery, in the store's mode like a price.
+function storeTaxShipping(shown) {
+  return {
+    shown: shown,
+    rate: STORE_TAX.delivery ? STORE_TAX.rate : 0,
+    included: STORE_TAX.mode !== 'checkout',
+  }
+}
+
+// The delivery quote with the fee as shoppers see it. A taxed fee follows the
+// price mode like a product price: grossed up when prices show their tax; as
+// entered otherwise, its tax inside it ('included') or added with the goods'
+// tax at checkout.
+function storeTaxShippingMeta(meta) {
+  if (!STORE_TAX.delivery || STORE_TAX.mode !== 'shown' || !(STORE_TAX.rate > 0)) return meta
+  const shown = __txShownUnit(meta.shippingPrice, STORE_TAX.rate, false, 'shown', 2).unit
+  return Object.assign({}, meta, {
+    shippingPrice: shown,
+    totalWithShipping: roundMoney(meta.totalWithShipping - meta.shippingPrice + shown),
+  })
+}
+
+// ⚠️ THE tax rule, \`__txSettle\` (teleport-shared), which the checkout's server
+// step and the editor's cart simulator settle with too: tax per rate on what
+// each line costs after its share of the goods discount, and on the delivery
+// fee left after any waiver (\`null\` for a collected order). Shares the engine
+// did not report are spread by line value.
+function settleCartTax(lines, discountMeta, shipping, decimals) {
+  const shares = discountMeta.lineDiscounts
+  const sharesFit = Array.isArray(shares) && shares.length === lines.length
+  return __txSettle({
+    lines: lines.map(function (line, i) {
+      return {
+        shown: line.shown,
+        rate: line.rate,
+        included: line.included,
+        discount: sharesFit ? shares[i] : 0,
+      }
+    }),
+    goodsDiscount: discountMeta.goodsDiscount,
+    shipping: shipping,
+    decimals: decimals,
+  })
+}
+
+// The tax owed ON TOP of the shown amounts: only a store that adds it at
+// checkout has any. In every other mode it is inside the prices shown.
+function storeTaxAdded(settlement) {
+  return STORE_TAX.mode === 'checkout' ? settlement.taxAdded : 0
 }
 
 // Resolve each category's name/description to \`locale\` from its
@@ -1498,7 +1590,14 @@ ${
           // a standalone localStorage handler with no access to this context,
           // and the amount it hands to the place-order workflow has to be the
           // amount this provider just showed the buyer.
-          taxConfig: { storefrontTaxRate: STOREFRONT_TAX_RATE },
+          // \`mode\`, \`rate\` and \`delivery\` settle the order's tax the way this
+          // provider's summary does (see \`settleCartTax\`).
+          taxConfig: {
+            storefrontTaxRate: STOREFRONT_TAX_RATE,
+            rate: STORE_TAX.rate,
+            mode: STORE_TAX.mode,
+            delivery: STORE_TAX.delivery,
+          },
           // Whether a stored voucher is to be honoured at all — the same gate
           // the discount engine applies here.
           vouchersEnabled: ${ecommerceSettings.vouchersEnabled === true},
@@ -1688,15 +1787,33 @@ ${displayCartItemsCode}
     0,
     roundMoney(shippingMeta.shippingPrice - discountMeta.shippingDiscount)
   )
+  // The tax on what the shopper actually pays: after every goods discount and
+  // after any delivery waiver, for each fulfilment shape the checkout can be
+  // in. A gift card is tender and never lowers it.
+  const taxLines = useMemo(() => ${taxLinesExpression}, [${taxLinesDeps}])
+  const taxSettlement = useMemo(
+    () => settleCartTax(taxLines, discountMeta, ${taxShippingExpression}, ${taxDecimalsExpression}),
+    [taxLines, discountMeta, effectiveShippingPrice${taxShippingDeps}]
+  )
+  const pickupTaxSettlement = useMemo(
+    () => settleCartTax(taxLines, pickupDiscountMeta, null, ${taxDecimalsExpression}),
+    [taxLines, pickupDiscountMeta${taxShippingDeps}]
+  )
   // What a delivered order costs, every discount taken, never below zero; and
   // what a collected one owes — no delivery, and the discounts the engine
   // applies to an order without a shipping fee (\`pickupDiscountMeta\`), which
-  // is what the place-order workflow charges for it.
+  // is what the place-order workflow charges for it. Both include the tax a
+  // 'checkout'-mode store adds on top (0 in every other mode).
   const effectiveTotal = Math.max(
     0,
-    roundMoney(cartGoodsTotal + effectiveShippingPrice - discountMeta.goodsDiscount)
+    roundMoney(
+      cartGoodsTotal + effectiveShippingPrice - discountMeta.goodsDiscount + storeTaxAdded(taxSettlement)
+    )
   )
-  const pickupTotal = Math.max(0, roundMoney(cartGoodsTotal - pickupDiscountMeta.goodsDiscount))
+  const pickupTotal = Math.max(
+    0,
+    roundMoney(cartGoodsTotal - pickupDiscountMeta.goodsDiscount + storeTaxAdded(pickupTaxSettlement))
+  )
   // What a gift card pays of each of those, and what is left to charge.
 ${giftCardMetaCode}
   const value = useMemo(() => ({
@@ -1761,6 +1878,35 @@ ${giftCardMetaCode}
       discountTotalPickup: formatCartMoney(pickupDiscountMeta.goodsDiscount),
       discountOptionsPickup: formatDiscountOptions(pickupDiscountMeta.discountOptions),
       discountOptionsVisiblePickup: pickupDiscountMeta.discountOptionsVisible,
+      // Tax, after every discount (Settings → Taxes): all of it, the part added
+      // on top of the shown amounts (only in 'checkout' mode; \`rawTotal\`
+      // already includes it) and the part inside the shown prices. The flags
+      // gate the summary's "Tax" row — shown in 'checkout' mode even at 0.00 —
+      // and its "Includes tax" note.
+      rawTax: formatCartMoney(taxSettlement.taxIncluded + storeTaxAdded(taxSettlement)),
+      rawTaxAdded: formatCartMoney(storeTaxAdded(taxSettlement)),
+      rawTaxIncluded: formatCartMoney(taxSettlement.taxIncluded),
+      taxAddedVisible: STORE_TAX.mode === 'checkout' ? 'true' : 'false',
+      taxIncludedVisible: taxSettlement.taxIncluded > 0 ? 'true' : 'false',
+      // "20%" when the order is taxed at one rate, '' when rates are mixed.
+      taxRateLabel: taxSettlement.rateLabel,
+      // The goods after every discount, and whether the summary prints that row:
+      // in 'checkout' mode, when something was discounted.
+      rawDiscountedSubtotal: formatCartMoney(taxSettlement.goodsAfterDiscount),
+      discountedSubtotalVisible:
+        STORE_TAX.mode === 'checkout' && taxSettlement.goodsDiscount > 0 ? 'true' : 'false',
+      // The same tax surface for a collected order: no delivery fee, and the
+      // discounts \`pickupDiscountMeta\` prices.
+      rawTaxPickup: formatCartMoney(
+        pickupTaxSettlement.taxIncluded + storeTaxAdded(pickupTaxSettlement)
+      ),
+      rawTaxAddedPickup: formatCartMoney(storeTaxAdded(pickupTaxSettlement)),
+      rawTaxIncludedPickup: formatCartMoney(pickupTaxSettlement.taxIncluded),
+      taxAddedVisiblePickup: STORE_TAX.mode === 'checkout' ? 'true' : 'false',
+      taxIncludedVisiblePickup: pickupTaxSettlement.taxIncluded > 0 ? 'true' : 'false',
+      rawDiscountedSubtotalPickup: formatCartMoney(pickupTaxSettlement.goodsAfterDiscount),
+      discountedSubtotalVisiblePickup:
+        STORE_TAX.mode === 'checkout' && pickupTaxSettlement.goodsDiscount > 0 ? 'true' : 'false',
       // Gift-card tender: never subtracted from the totals above — it is how
       // part of the total gets PAID — so the amount due is its own figure, for
       // each fulfilment shape the checkout page can be in.
@@ -1815,7 +1961,7 @@ ${giftCardMetaCode}
   // meta are all untouched — so without them the memo returned the previous
   // context object, the Provider's value stayed reference-identical, and the
   // summary only caught up on a page reload.
-  }), [displayCartItems, cartMeta, ${valueExtraDeps}shippingMeta, discountMeta, pickupDiscountMeta, giftCardMeta, effectiveShippingPrice, effectiveTotal, pickupTotal, recurringLine, digitalOnly, maxQtyPerProduct, cartCurrencySymbol, addToCart, removeFromCart, updateItemQuantity, clearCart, isHydrated, settings, paymentProviders, subscriptionPaymentProviders, storeLocations, defaultPickupStoreId, ecommerceCategories, productsTotal])
+  }), [displayCartItems, cartMeta, ${valueExtraDeps}shippingMeta, discountMeta, pickupDiscountMeta, giftCardMeta, taxSettlement, pickupTaxSettlement, effectiveShippingPrice, effectiveTotal, pickupTotal, recurringLine, digitalOnly, maxQtyPerProduct, cartCurrencySymbol, addToCart, removeFromCart, updateItemQuantity, clearCart, isHydrated, settings, paymentProviders, subscriptionPaymentProviders, storeLocations, defaultPickupStoreId, ecommerceCategories, productsTotal])
 
   return (
     <EcommerceContext.Provider value={value}>
@@ -1921,6 +2067,8 @@ function buildSettingsObject(
       invoicePrefix: invoiceSettings.invoicePrefix,
       defaultTaxRate: invoiceSettings.defaultTaxRate,
       taxIncludedInPrice: invoiceSettings.taxIncludedInPrice,
+      taxAddedAtCheckout: invoiceSettings.taxAddedAtCheckout === true,
+      taxDeliveryFee: invoiceSettings.taxDeliveryFee === true,
       showDiscount: invoiceSettings.showDiscount,
       autoGenerateOnPayment: invoiceSettings.autoGenerateOnPayment,
       Company: {

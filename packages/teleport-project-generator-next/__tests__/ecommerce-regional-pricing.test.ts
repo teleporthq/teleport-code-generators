@@ -1,7 +1,7 @@
 /* tslint:disable:no-eval function-constructor */
 import { parse } from '@babel/parser'
 import { UIDLEcommerceSettings, UIDLInvoiceSettings } from '@teleporthq/teleport-types'
-import { RegionalPricing } from '@teleporthq/teleport-shared'
+import { RegionalPricing, StoreTax } from '@teleporthq/teleport-shared'
 import { generateEcommerceContextFileContent } from '../src/ecommerce/ecommerce-context-generator'
 
 /**
@@ -119,7 +119,7 @@ describe('EcommerceProvider — regional pricing emitted module', () => {
 
   it('bakes the store defaults the quote falls back to', () => {
     expect(source).toContain(
-      'const REGIONAL_STORE = {"deliveryEnabled":true,"storePickupEnabled":true,"deliveryPrice":5,"freeDeliveryEnabled":true,"freeDeliveryThreshold":50,"defaultTaxRate":19,"defaultTaxIncluded":false}'
+      'const REGIONAL_STORE = {"deliveryEnabled":true,"storePickupEnabled":true,"deliveryPrice":5,"freeDeliveryEnabled":true,"freeDeliveryThreshold":50,"defaultTaxRate":19,"defaultTaxIncluded":false,"taxMode":"shown","taxDelivery":false}'
     )
   })
 
@@ -144,7 +144,9 @@ describe('EcommerceProvider — quote projections', () => {
   const api = new Function(
     [
       RegionalPricing.generateRegionalPricingHelperCode(),
+      StoreTax.generateStoreTaxHelperCode(),
       'var STOREFRONT_TAX_RATE = 19;',
+      'var STORE_TAX = { rate: 19, mode: "shown", delivery: false };',
       grab(source, 'roundMoney'),
       grab(source, 'applyStorefrontTax'),
       grab(source, 'cartItemDisplayPrice'),
@@ -154,6 +156,8 @@ describe('EcommerceProvider — quote projections', () => {
       grab(source, 'cartItemOriginalLineTotal'),
       grab(source, 'formatCartMoney'),
       grab(source, 'regionalLineFor'),
+      grab(source, 'regionalUnitShown'),
+      grab(source, 'regionalLineShown'),
       grab(source, 'regionalLinePricing'),
       grab(source, 'regionalVoucherItems'),
       grab(source, 'regionalShippingMeta'),
